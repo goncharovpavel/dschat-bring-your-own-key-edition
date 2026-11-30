@@ -9,6 +9,10 @@
   An Android chat app for DeepSeek using your own API key.
 </p>
 
+<p align="center">
+  <a href="https://github.com/goncharovpavel/simple-byok-chat/releases/latest"><strong>Download APK from the latest release</strong></a>
+</p>
+
 ## What you can do
 
 | Feature | How it works |
@@ -22,7 +26,7 @@
 
 ## Getting started
 
-1. Install the app on Android 12 or newer using the build instructions below.
+1. On Android 12 or newer, install the APK from the release’s **Assets** section.
 2. Create an API key in the [DeepSeek Platform](https://platform.deepseek.com/api_keys).
 3. Open the app, select **DeepSeek**, and enter your key. The same key works with Flash and Pro.
 

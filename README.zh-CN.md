@@ -9,6 +9,10 @@
   使用你自己的 API 密钥，在 Android 上与 DeepSeek 对话。
 </p>
 
+<p align="center">
+  <a href="https://github.com/goncharovpavel/simple-byok-chat/releases/latest"><strong>下载最新版本的 APK</strong></a>
+</p>
+
 ## 功能
 
 | 功能 | 使用方式 |
@@ -22,7 +26,7 @@
 
 ## 快速开始
 
-1. 按下方的构建说明安装应用，设备需运行 Android 12 或更高版本。
+1. 在 Android 12 或更高版本的设备上安装发布页面 **Assets** 区域中的 APK。
 2. 在 [DeepSeek 开放平台](https://platform.deepseek.com/api_keys)创建 API 密钥。
 3. 打开应用，选择 **DeepSeek** 并输入密钥。Flash 和 Pro 共用同一个密钥。
 

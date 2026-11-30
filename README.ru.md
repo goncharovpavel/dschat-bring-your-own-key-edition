@@ -9,6 +9,10 @@
   Чат с DeepSeek для Android, который работает с вашим API-ключом.
 </p>
 
+<p align="center">
+  <a href="https://github.com/goncharovpavel/simple-byok-chat/releases/latest"><strong>Скачать APK из последнего релиза</strong></a>
+</p>
+
 ## Возможности
 
 | Возможность | Как это работает |
@@ -22,7 +26,7 @@
 
 ## Как начать
 
-1. Установите приложение на Android 12 или новее по инструкции сборки ниже.
+1. На Android 12 или новее установите APK из раздела **Assets** на странице релиза.
 2. Создайте API-ключ в [кабинете DeepSeek](https://platform.deepseek.com/api_keys).
 3. Откройте приложение, выберите **DeepSeek** и введите ключ. Один ключ подходит для Flash и Pro.
 
