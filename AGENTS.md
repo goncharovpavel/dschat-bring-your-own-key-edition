@@ -2,6 +2,10 @@
 
 This file provides guidance to AI coding agents working on this Android codebase.
 
+## Repository Language
+
+English is the primary language of this repository. Write all GitHub release descriptions and release notes in English. Use English for repository documentation and contributor-facing text. Keep localized documentation and app strings in their respective languages.
+
 ## Project Overview
 
 GPT Mobile is an Android chat app supporting multiple AI providers (OpenAI, Anthropic, Google, Groq, Ollama, OpenRouter). Built with Kotlin, Jetpack Compose, MVVM architecture, and Hilt DI.
