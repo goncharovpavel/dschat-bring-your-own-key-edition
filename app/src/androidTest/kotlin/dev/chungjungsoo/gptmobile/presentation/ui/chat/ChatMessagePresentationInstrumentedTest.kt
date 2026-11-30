@@ -153,6 +153,41 @@ class ChatMessagePresentationInstrumentedTest {
     }
 
     @Test
+    fun streamingBeforeAndAfterAnswerKeepsOneIndicator() {
+        var answer by mutableStateOf("")
+        composeRule.setContent {
+            GPTMobileTheme {
+                OpponentChatBubble(
+                    text = answer,
+                    canRetry = false,
+                    isLoading = true,
+                    contentIdentity = "streaming-reply",
+                    detailsIdentity = "streaming-reply"
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
+        val collapsedDotTop = composeRule.onNodeWithText("●").fetchSemanticsNode().boundsInRoot.top
+        val collapsedDetailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(collapsedDotTop < collapsedDetailsTop)
+
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
+        val expandedDetailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
+        val expandedDotTop = composeRule.onNodeWithText("●").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(expandedDetailsTop < expandedDotTop)
+
+        composeRule.runOnIdle { answer = "Answer in progress" }
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
+        val answerTop = composeRule.onNodeWithText("Answer in progress").fetchSemanticsNode().boundsInRoot.top
+        val dotTop = composeRule.onNodeWithText("●").fetchSemanticsNode().boundsInRoot.top
+        val detailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(answerTop < dotTop)
+        assertTrue(dotTop < detailsTop)
+    }
+
+    @Test
     fun loadingLogoShowsProgressRing() {
         composeRule.setContent {
             GPTMobileTheme {
@@ -251,8 +286,8 @@ class ChatMessagePresentationInstrumentedTest {
     }
 
     @Test
-    fun expandedDetailsKeepProcessesAboveSingleAnswer() {
-        val thoughts = "Thought process " + "additional reasoning ".repeat(8)
+    fun expandedDetailsKeepProcessesBelowSingleAnswer() {
+        val thoughts = "Thought process " + "additional reasoning ".repeat(2)
         composeRule.setContent {
             GPTMobileTheme {
                 OpponentChatBubble(
@@ -264,32 +299,53 @@ class ChatMessagePresentationInstrumentedTest {
                         AssistantTimelineItem(AssistantTimelineItemType.TOOL, toolSequence = 0)
                     ),
                     toolEvents = listOf(toolEvent()),
+                    attachments = listOf("cache/notes.txt"),
                     canRetry = false,
                     isLoading = false,
-                    contentIdentity = "message-1"
+                    contentIdentity = "message-1",
+                    detailsHeader = { Text("Reply indicator") },
+                    detailsContent = { Text("Reply details and cost") }
                 )
             }
         }
 
         composeRule.onAllNodesWithText("Answer").assertCountEquals(1)
+        val collapsedAnswerTop = composeRule.onNodeWithText("Answer").fetchSemanticsNode().boundsInRoot.top
+        val collapsedAttachmentTop = composeRule.onNodeWithContentDescription("notes.txt").fetchSemanticsNode().boundsInRoot.top
+        val collapsedDetailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(collapsedAnswerTop < collapsedAttachmentTop)
+        assertTrue(collapsedAttachmentTop < collapsedDetailsTop)
+        composeRule.onNodeWithText("Reply indicator").assertDoesNotExist()
+        composeRule.onNodeWithText("Reply details and cost").assertDoesNotExist()
         composeRule.onNodeWithText("View thinking process").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Expand tool trace").assertDoesNotExist()
         composeRule.onNodeWithText("Details").performClick()
         composeRule.onAllNodesWithText("Answer").assertCountEquals(1)
         composeRule.onNodeWithText("Thought process", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("View thinking process").performClick()
+        val answerTop = composeRule.onNodeWithText("Answer").fetchSemanticsNode().boundsInRoot.top
+        val attachmentTop = composeRule.onNodeWithContentDescription("notes.txt").fetchSemanticsNode().boundsInRoot.top
         val detailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
+        val headerTop = composeRule.onNodeWithText("Reply indicator").fetchSemanticsNode().boundsInRoot.top
         val thinkingTop = composeRule.onNodeWithText("Hide thinking").fetchSemanticsNode().boundsInRoot.top
         val toolTop = composeRule.onNodeWithContentDescription("Expand tool trace").fetchSemanticsNode().boundsInRoot.top
-        val answerTop = composeRule.onNodeWithText("Answer").fetchSemanticsNode().boundsInRoot.top
-        assertTrue(detailsTop < thinkingTop)
+        val actionsTop = composeRule.onNodeWithContentDescription("Copy Text").fetchSemanticsNode().boundsInRoot.top
+        val footerTop = composeRule.onNodeWithText("Reply details and cost").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(answerTop < attachmentTop)
+        assertTrue(attachmentTop < detailsTop)
+        assertTrue(detailsTop < headerTop)
+        assertTrue(headerTop < thinkingTop)
         assertTrue(thinkingTop < toolTop)
-        assertTrue(toolTop < answerTop)
+        assertTrue(toolTop < actionsTop)
+        assertTrue(actionsTop < footerTop)
         composeRule.onNodeWithText("Thought process", substring = true).assertExists()
         composeRule.onNodeWithContentDescription("Expand tool trace").performClick()
         composeRule.onNodeWithText("Arguments:").assertExists()
         composeRule.onNodeWithText("Details").performClick()
         composeRule.onAllNodesWithText("Answer").assertCountEquals(1)
+        composeRule.onNodeWithContentDescription("notes.txt").assertExists()
+        composeRule.onNodeWithText("Reply indicator").assertDoesNotExist()
+        composeRule.onNodeWithText("Reply details and cost").assertDoesNotExist()
         composeRule.onNodeWithText("Thought process", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("Arguments:").assertDoesNotExist()
     }
@@ -318,6 +374,17 @@ class ChatMessagePresentationInstrumentedTest {
         composeRule.onNodeWithText("Reply details and cost").assertExists()
         composeRule.onNodeWithContentDescription("Expand tool trace").assertExists()
         composeRule.onNodeWithText("Legacy reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        val answerTop = composeRule.onNodeWithText("Legacy answer").fetchSemanticsNode().boundsInRoot.top
+        val detailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
+        val headerTop = composeRule.onNodeWithText("Reply indicator").fetchSemanticsNode().boundsInRoot.top
+        val thinkingTop = composeRule.onNodeWithText("View thinking process").fetchSemanticsNode().boundsInRoot.top
+        val toolTop = composeRule.onNodeWithContentDescription("Expand tool trace").fetchSemanticsNode().boundsInRoot.top
+        val footerTop = composeRule.onNodeWithText("Reply details and cost").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(answerTop < detailsTop)
+        assertTrue(detailsTop < headerTop)
+        assertTrue(headerTop < thinkingTop)
+        assertTrue(thinkingTop < toolTop)
+        assertTrue(toolTop < footerTop)
         composeRule.onNodeWithText("View thinking process").performClick()
         composeRule.onNodeWithText("Legacy reasoning", substring = true).assertExists()
         composeRule.onNodeWithText("Hide thinking").performClick()
@@ -389,6 +456,11 @@ class ChatMessagePresentationInstrumentedTest {
         composeRule.onNodeWithText("Answer in progress").assertExists()
         composeRule.onNodeWithText("Streamed reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onAllNodesWithText("●", useUnmergedTree = true).assertCountEquals(1)
+        val answerTop = composeRule.onNodeWithText("Answer in progress").fetchSemanticsNode().boundsInRoot.top
+        val detailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
+        val thinkingTop = composeRule.onNodeWithText("View thinking process").fetchSemanticsNode().boundsInRoot.top
+        assertTrue(answerTop < detailsTop)
+        assertTrue(detailsTop < thinkingTop)
     }
 
     @Test

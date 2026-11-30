@@ -190,6 +190,15 @@ fun OpponentChatBubble(
         fadeOut(animationSpec = fastEffectsSpec())
 
     Column(modifier = modifier) {
+        QuietAssistantContent(
+            cardColor = cardColor,
+            text = text,
+            attachments = attachments,
+            showStreamingIndicator = isLoading && !showProcessStreamingIndicator,
+            contentIdentity = contentIdentity,
+            isStreaming = isLoading
+        )
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -239,24 +248,6 @@ fun OpponentChatBubble(
                         onViewFull = onViewFull
                     )
                 }
-            }
-        }
-
-        QuietAssistantContent(
-            cardColor = cardColor,
-            text = text,
-            attachments = attachments,
-            showStreamingIndicator = isLoading && !showProcessStreamingIndicator,
-            contentIdentity = contentIdentity,
-            isStreaming = isLoading
-        )
-
-        AnimatedVisibility(
-            visible = isDetailsExpanded,
-            enter = detailsEnter,
-            exit = detailsExit
-        ) {
-            Column {
                 if (!isLoading) {
                     Row(
                         modifier = Modifier.padding(start = 16.dp)
