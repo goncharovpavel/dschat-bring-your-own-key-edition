@@ -11,6 +11,8 @@ import dev.chungjungsoo.gptmobile.data.huggingface.HuggingFaceTokenStore
 import dev.chungjungsoo.gptmobile.data.localmodel.GatedDownloadCoordinator
 import dev.chungjungsoo.gptmobile.data.localruntime.localSamplingDefaults
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.data.network.DeepSeekConnectionCheck
+import dev.chungjungsoo.gptmobile.data.repository.DeepSeekModelSettingsStore
 import dev.chungjungsoo.gptmobile.data.repository.LocalModelRepository
 import dev.chungjungsoo.gptmobile.data.repository.ModelCatalogRepository
 import dev.chungjungsoo.gptmobile.data.repository.SettingRepository
@@ -23,6 +25,8 @@ import dev.chungjungsoo.gptmobile.presentation.ui.setting.LocalModelItemStatus
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.LocalModelListItem
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.catalogLocalModelItems
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +39,12 @@ import kotlinx.coroutines.launch
 sealed class SaveStatus {
     data object Idle : SaveStatus()
     data object Saving : SaveStatus()
+    data object CheckingConnection : SaveStatus()
+    data class ConnectionChecked(
+        val platformUid: String,
+        val didRespond: Boolean,
+        val showFlashDefaults: Boolean = false
+    ) : SaveStatus()
     data object Success : SaveStatus()
     data class Error(val message: String) : SaveStatus()
 }
@@ -47,6 +57,8 @@ data class DownloadedLocalModelOption(
 @HiltViewModel
 class SetupViewModelV2 @Inject constructor(
     private val settingRepository: SettingRepository,
+    private val deepSeekConnectionChecker: DeepSeekConnectionCheck,
+    private val deepSeekModelSettingsStore: DeepSeekModelSettingsStore,
     private val localModelRepository: LocalModelRepository,
     private val modelCatalogRepository: ModelCatalogRepository,
     gatedDownloadCoordinator: GatedDownloadCoordinator,
@@ -68,6 +80,9 @@ class SetupViewModelV2 @Inject constructor(
 
     private val _platforms = MutableStateFlow<List<PlatformV2>>(emptyList())
     val platforms: StateFlow<List<PlatformV2>> = _platforms.asStateFlow()
+    private val _platformsLoaded = MutableStateFlow(false)
+    val platformsLoaded: StateFlow<Boolean> = _platformsLoaded.asStateFlow()
+    private var platformLoadJob: Job? = null
 
     // Wizard state for adding a new platform
     private val _wizardStep = MutableStateFlow(0)
@@ -75,6 +90,9 @@ class SetupViewModelV2 @Inject constructor(
 
     private val _selectedClientType = MutableStateFlow<ClientType?>(null)
     val selectedClientType: StateFlow<ClientType?> = _selectedClientType.asStateFlow()
+
+    private val _isDeepSeekPreset = MutableStateFlow(false)
+    val isDeepSeekPreset = _isDeepSeekPreset.asStateFlow()
 
     private val _platformName = MutableStateFlow("")
     val platformName: StateFlow<String> = _platformName.asStateFlow()
@@ -108,7 +126,7 @@ class SetupViewModelV2 @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val canProceed: StateFlow<Boolean> = combine(
+    private val wizardStepValid = combine(
         _wizardStep,
         _selectedClientType,
         _platformName,
@@ -116,6 +134,10 @@ class SetupViewModelV2 @Inject constructor(
         _model
     ) { step, clientType, name, url, modelName ->
         canProceedFromStep(step, clientType, name, url, modelName)
+    }
+
+    val canProceed: StateFlow<Boolean> = combine(wizardStepValid, _apiKey, _isDeepSeekPreset) { isStepValid, key, isPreset ->
+        isStepValid && (!isPreset || key.isNotBlank())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     val isWaitingForDownload: StateFlow<Boolean> = combine(
@@ -136,13 +158,27 @@ class SetupViewModelV2 @Inject constructor(
     }
 
     private fun loadPlatforms() {
-        viewModelScope.launch {
+        _platformsLoaded.value = false
+        platformLoadJob?.cancel()
+        platformLoadJob = viewModelScope.launch {
             val existingPlatforms = settingRepository.fetchPlatformV2s()
             _platforms.value = existingPlatforms
+            _platformsLoaded.value = true
         }
     }
 
+    fun selectDeepSeek() {
+        selectClientType(ClientType.CUSTOM)
+        _isDeepSeekPreset.value = true
+        _platformName.value = "DeepSeek"
+        _apiUrl.value = ModelConstants.DEEPSEEK_API_URL
+        _model.value = ModelConstants.DEEPSEEK_DEFAULT_MODEL
+        _wizardStep.value = WIZARD_STEP_API_KEY
+    }
+
     fun selectClientType(clientType: ClientType) {
+        _isDeepSeekPreset.value = false
+        clearSaveStatus()
         _selectedClientType.value = clientType
         _platformName.value = getDefaultPlatformName(clientType)
         _apiUrl.value = getDefaultApiUrl(clientType)
@@ -218,6 +254,7 @@ class SetupViewModelV2 @Inject constructor(
     }
 
     fun resetWizard() {
+        _isDeepSeekPreset.value = false
         _wizardStep.value = 0
         _selectedClientType.value = null
         _platformName.value = ""
@@ -234,9 +271,14 @@ class SetupViewModelV2 @Inject constructor(
         downloadActions.openAccessTokenDialog()
     }
 
-    fun savePlatform(onSuccess: (() -> Unit)? = null) {
-        if (_saveStatus.value is SaveStatus.Saving) return
+    fun savePlatform(isInitialSetup: Boolean = false, onSuccess: ((String) -> Unit)? = null) {
+        if (_saveStatus.value is SaveStatus.Saving || _saveStatus.value is SaveStatus.CheckingConnection ||
+            _saveStatus.value is SaveStatus.ConnectionChecked
+        ) return
         val clientType = _selectedClientType.value ?: return
+        val isPreset = _isDeepSeekPreset.value
+        if (isPreset && _apiKey.value.isBlank()) return
+        val isDeepSeek = clientType == ClientType.CUSTOM && ModelConstants.isDeepSeekEndpoint(_apiUrl.value)
         _saveStatus.value = SaveStatus.Saving
 
         viewModelScope.launch {
@@ -258,20 +300,39 @@ class SetupViewModelV2 @Inject constructor(
                     topK = defaults?.topK,
                     maxTokens = defaults?.maxTokens,
                     accelerator = defaults?.accelerator,
-                    systemPrompt = ModelConstants.DEFAULT_PROMPT,
+                    systemPrompt = ModelConstants.DEFAULT_PROMPT.takeUnless { isDeepSeek },
                     stream = true,
-                    reasoning = false,
+                    reasoning = isDeepSeek,
                     timeout = 30
                 )
                 settingRepository.addPlatformV2(platform)
                 loadPlatforms()
-                _saveStatus.value = SaveStatus.Success
-                resetWizard()
-                onSuccess?.invoke()
+                if (isPreset) {
+                    val showFlashDefaults = isInitialSetup && deepSeekModelSettingsStore.initializeOnboardingDefaults().let { settings ->
+                        settings.flashEnabled && settings.flashAttachments && settings.flashWebSearch && settings.webSearchOnByDefault
+                    }
+                    _apiKey.value = ""
+                    _saveStatus.value = SaveStatus.CheckingConnection
+                    val didRespond = try {
+                        deepSeekConnectionChecker.check(checkNotNull(platform.token))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                    _saveStatus.value = SaveStatus.ConnectionChecked(platform.uid, didRespond, showFlashDefaults)
+                } else {
+                    _saveStatus.value = SaveStatus.Success
+                    resetWizard()
+                    onSuccess?.invoke(platform.uid)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                val errorMessage = when (e) {
-                    is android.database.sqlite.SQLiteConstraintException -> "A platform with this name already exists."
-                    is android.database.sqlite.SQLiteException -> "Database error: ${e.message}"
+                val errorMessage = when {
+                    isDeepSeek -> "Could not save the DeepSeek API key."
+                    e is android.database.sqlite.SQLiteConstraintException -> "A platform with this name already exists."
+                    e is android.database.sqlite.SQLiteException -> "Database error: ${e.message}"
                     else -> e.message ?: "Unknown error occurred while saving platform."
                 }
                 _saveStatus.value = SaveStatus.Error(errorMessage)
@@ -296,7 +357,7 @@ class SetupViewModelV2 @Inject constructor(
         platformName = _platformName.value,
         apiUrl = _apiUrl.value,
         modelName = _model.value
-    )
+    ) && (!_isDeepSeekPreset.value || _apiKey.value.isNotBlank())
 
     fun isSetupComplete(): Boolean = _platforms.value.isNotEmpty()
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="deepseek_balance_title">DeepSeek balance</string>
+    <string name="deepseek_balance_no_data">No data</string>
+    <string name="deepseek_balance_refresh">Refresh balance</string>
+    <string name="deepseek_balance_refreshing">Refreshing…</string>
+    <string name="deepseek_balance_no_key">Add a DeepSeek API key first.</string>
+    <string name="deepseek_balance_request_error">Could not refresh the balance. Please try again.</string>
+    <string name="deepseek_balance_save_error">The balance was refreshed, but could not be saved on this device.</string>
+</resources>

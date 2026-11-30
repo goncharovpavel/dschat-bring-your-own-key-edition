@@ -28,7 +28,16 @@ data class ChatRoomV2(
     val createdAt: Long = System.currentTimeMillis() / 1000,
 
     @ColumnInfo(name = "updated_at")
-    val updatedAt: Long = System.currentTimeMillis() / 1000
+    val updatedAt: Long = System.currentTimeMillis() / 1000,
+
+    @ColumnInfo(name = "deepseek_context_window_tokens")
+    val deepSeekContextWindowTokens: Int? = null,
+
+    @ColumnInfo(name = "deepseek_reasoning_effort")
+    val deepSeekReasoningEffort: String? = null,
+
+    @ColumnInfo(name = "web_search_enabled", defaultValue = "0")
+    val webSearchEnabled: Boolean = false
 ) : Parcelable
 
 class StringListConverter {

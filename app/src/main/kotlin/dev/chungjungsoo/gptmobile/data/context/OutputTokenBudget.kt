@@ -1,5 +1,6 @@
 package dev.chungjungsoo.gptmobile.data.context
 
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
 import dev.chungjungsoo.gptmobile.data.dto.anthropic.request.ThinkingConfig
 import dev.chungjungsoo.gptmobile.data.model.ClientType
@@ -67,6 +68,10 @@ fun anthropicThinkingPolicy(
 
 fun resolvedOutputTokenCap(platform: PlatformV2, hasTools: Boolean = false): Int? {
     if (platform.compatibleType == ClientType.LITERT_LM) return null
+    if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+        return OutputTokenBudget.hostedOutputCap(platform)
+            ?.coerceAtMost(DeepSeekContext.MAX_OUTPUT_TOKENS) ?: OutputTokenBudget.DEFAULT_HOSTED_OUTPUT_TOKENS
+    }
     return when (platform.compatibleType) {
         ClientType.ANTHROPIC -> {
             if (anthropicThinkingPolicy(platform.model, platform.reasoning, hasTools).isThinkingActive) {

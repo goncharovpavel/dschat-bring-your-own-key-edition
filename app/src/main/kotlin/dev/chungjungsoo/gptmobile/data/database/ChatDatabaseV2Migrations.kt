@@ -411,6 +411,48 @@ object ChatDatabaseV2Migrations {
         }
     }
 
+    val MIGRATION_12_13 = object : Migration(12, 13) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE agent_runs ADD COLUMN web_search_enabled INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE messages_v2 ADD COLUMN web_metadata TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    val MIGRATION_13_14 = object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE chats_v2 ADD COLUMN web_search_enabled INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    val MIGRATION_11_12 = object : Migration(11, 12) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE chats_v2 ADD COLUMN deepseek_context_window_tokens INTEGER")
+            db.execSQL("ALTER TABLE agent_runs ADD COLUMN first_context_user_message_id INTEGER")
+            db.execSQL("ALTER TABLE agent_runs ADD COLUMN request_endpoint TEXT")
+            db.execSQL("ALTER TABLE agent_runs ADD COLUMN requested_model TEXT")
+            db.execSQL("ALTER TABLE agent_runs ADD COLUMN response_model TEXT")
+            db.execSQL("ALTER TABLE agent_runs ADD COLUMN requested_effort TEXT")
+            db.execSQL("ALTER TABLE chats_v2 ADD COLUMN deepseek_reasoning_effort TEXT")
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS deepseek_request_costs (
+                    attempt_id TEXT NOT NULL PRIMARY KEY,
+                    chat_id INTEGER,
+                    run_id TEXT,
+                    requested_model TEXT NOT NULL,
+                    started_at_millis INTEGER NOT NULL,
+                    cached_input_rate INTEGER,
+                    uncached_input_rate INTEGER,
+                    output_rate INTEGER,
+                    usage_json TEXT,
+                    estimated_cost_nano_usd INTEGER
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_deepseek_request_costs_chat_id ON deepseek_request_costs (chat_id)")
+        }
+    }
+
     val MIGRATION_7_8 = object : Migration(7, 8) {
         override fun migrate(db: SupportSQLiteDatabase) {
             db.execSQL("ALTER TABLE `messages_v2` ADD COLUMN `timeline` TEXT NOT NULL DEFAULT '[]'")

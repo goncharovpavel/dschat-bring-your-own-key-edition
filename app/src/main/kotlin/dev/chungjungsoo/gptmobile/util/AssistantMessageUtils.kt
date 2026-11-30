@@ -25,3 +25,19 @@ internal fun stripAssistantErrorNote(content: String): String {
 }
 
 internal fun isAssistantErrorMessage(content: String): Boolean = content.trimStart().startsWith(ASSISTANT_ERROR_PREFIX)
+
+internal fun formatAssistantErrorContent(
+    content: String,
+    format: (error: String, hasPartialResponse: Boolean) -> String
+): String {
+    val response = stripAssistantErrorNote(content)
+    if (response.length < content.length) {
+        val error = content.substring(response.length + RESPONSE_STOPPED_PREFIX.length, content.lastIndex)
+        return response + "\n\n" + format(error, true)
+    }
+    return if (isAssistantErrorMessage(content)) {
+        format(content.trimStart().removePrefix(ASSISTANT_ERROR_PREFIX), false)
+    } else {
+        content
+    }
+}

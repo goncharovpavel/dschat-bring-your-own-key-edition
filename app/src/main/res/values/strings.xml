@@ -1,4 +1,24 @@
 <resources>
+    <string name="deepseek_model_web_search">Web search</string>
+    <string name="deepseek_model_toggle_description">Enable</string>
+    <string name="deepseek_reasoning_disabled">Enable extended thinking in this model’s settings to select a reasoning effort.</string>
+    <string name="deepseek_model_attachments">File attachments</string>
+    <string name="deepseek_model_unsupported">Not supported by this model</string>
+    <string name="deepseek_model_attachments_disabled">Enable file attachments for Flash or remove the attachments before sending.</string>
+    <string name="deepseek_retry_needs_text">Add text to the question, or select Flash with file attachments enabled before retrying.</string>
+    <string name="deepseek_images_require_flash">Switch to Flash or remove images before sending.</string>
+    <string name="deepseek_pro_omits_images">Earlier images are not sent to Pro.</string>
+    <string name="deepseek_images_too_many">Too many images in this conversation. Remove images from the context.</string>
+    <string name="deepseek_image_unavailable_or_large">An image is unavailable or exceeds 32 MiB. Remove or replace it.</string>
+    <string name="deepseek_image_invalid">An image is damaged or has an unsupported format or dimensions. Remove or replace it.</string>
+    <string name="deepseek_images_body_too_large">Images in this conversation exceed the request size limit. Remove images from the context.</string>
+    <string name="flash_web_search">Search the web</string>
+    <string name="web_search_failed">Web search could not complete.</string>
+    <string name="web_search_sources">Sources</string>
+    <string name="web_search_searching">Searching the web…</string>
+    <string name="web_search_retry_requires_flash">Switch to Flash to retry this web search.</string>
+    <string name="web_search_retry_loading">The previous attempt is still loading. Try again shortly.</string>
+    <string name="fork_app_name" translatable="false">Simple BYOK Chat</string>
     <string name="app_name">GPTMobile</string>
     <string name="gpt_mobile_introduction_logo">GPT Mobile Introduction Logo</string>
     <string name="welcome_title">The best AI assistant\nyou can get in your\nsmartphone.</string>
@@ -18,6 +38,25 @@
     <string name="token_input_description">Enter the API Key of the platform you selected. This app never collect these data. These keys and chat data will be only stored in your device, and will not be sent to other servers besides API endpoints.</string>
     <string name="clear_token">Clear token</string>
     <string name="need_help">Need Help?</string>
+    <string name="deepseek">DeepSeek</string>
+    <string name="deepseek_description">Chat with DeepSeek using your API key</string>
+    <string name="setup_deepseek_connected">DeepSeek connected</string>
+    <string name="setup_other_providers_unsupported">Other providers are not supported in this version of the app.</string>
+    <string name="deepseek_api_key">DeepSeek API key</string>
+    <string name="replace_deepseek_api_key">Replace DeepSeek API key</string>
+    <string name="deepseek_api_key_save_failed">Could not save the DeepSeek API key.</string>
+    <string name="deepseek_key_storage_privacy">Your API key is stored on this device in the app’s private storage and &lt;b&gt;encrypted with Android Keystore&lt;/b&gt;.&lt;br&gt;&lt;br&gt;&lt;b&gt;The key is excluded from backups.&lt;/b&gt;&lt;br&gt;&lt;br&gt;For authorization, the app sends it &lt;b&gt;directly to DeepSeek over a secure connection&lt;/b&gt;. The app developers do not receive it.</string>
+    <string name="deepseek_connection_checking">Checking connection…</string>
+    <string name="deepseek_connection_ok">DeepSeek is connected</string>
+    <string name="deepseek_connection_flash_defaults">%1$s is selected by default. Web search and file attachments are enabled.</string>
+    <string name="deepseek_connection_no_response">The model did not respond. Check your API key.</string>
+    <string name="deepseek_error_api_key_rejected">DeepSeek rejected the API key.</string>
+    <string name="deepseek_error_output_limit">The response reached its output limit.</string>
+    <string name="deepseek_error_content_filter">The response was blocked by the provider.</string>
+    <string name="deepseek_error_stream_interrupted">The DeepSeek response stream ended before completion.</string>
+    <string name="assistant_error_message">Error: %1$s</string>
+    <string name="assistant_response_stopped">[Response stopped: %1$s]</string>
+    <string name="deepseek_connection_continue">Continue</string>
     <string name="openai_api_key">OpenAI API Key</string>
     <string name="anthropic_api_key">Anthropic API Key</string>
     <string name="google_api_key">Google API Key</string>
@@ -87,6 +126,10 @@
     <string name="on">On</string>
     <string name="off">Off</string>
     <string name="system_default">System Default</string>
+    <string name="app_language">App language</string>
+    <string name="app_language_system">System default</string>
+    <string name="app_language_english" translatable="false">English</string>
+    <string name="app_language_russian" translatable="false">Русский</string>
     <string name="theme_settings">Theme Settings</string>
     <string name="theme_summary">Dynamic color: %1$s · %2$s</string>
     <string name="theme_mode">Theme mode</string>
@@ -579,6 +622,10 @@
     <string name="local_network_check_failed">Could not check MCP network access. Local network permission will be requested as a precaution.</string>
     <string name="chat_context_title">Conversation context</string>
     <string name="chat_context_window">Context window (tokens)</string>
+    <string name="deepseek_context_range">Leave blank for automatic, or enter %1$d–%2$d tokens.</string>
+    <string name="deepseek_context_input_too_large">This message exceeds the context budget. Increase the budget or shorten the message.</string>
+    <string name="deepseek_tool_context_overflow">Tool results exceed the context budget. Increase the budget and retry.</string>
+    <string name="deepseek_context_boundary">Sent history starts here</string>
     <string name="chat_context_window_unknown">Enter this model’s total context capacity. It could not be detected automatically.</string>
     <string name="chat_context_window_invalid">Enter a positive whole number.</string>
     <string name="chat_context_window_detected">Leave blank to use the detected capacity. This is separate from the response length limit.</string>
@@ -594,4 +641,31 @@
     <string name="chat_context_timeout">Compaction timed out. The transcript and last valid checkpoint were kept.</string>
     <string name="agent_run_timeout">The response timed out. Partial output was kept.</string>
     <string name="agent_run_save_failed">Could not save this reply.</string>
+    <string name="deepseek_chat_cost">Chat cost estimate · %1$s</string>
+    <string name="deepseek_device_cost">DeepSeek cost estimate on this device · %1$s</string>
+    <string name="deepseek_reply_cost">Reply cost estimate · %1$s</string>
+    <string name="deepseek_cost_unknown">unknown</string>
+    <string name="deepseek_cost_incomplete">%1$s (incomplete)</string>
+    <string name="deepseek_request_summary">%1$s · %2$s</string>
+    <string name="deepseek_request_settings">DeepSeek settings</string>
+    <string name="deepseek_request_model">Model</string>
+    <string name="deepseek_request_effort">Reasoning effort</string>
+    <string name="deepseek_model_flash">Flash</string>
+    <string name="deepseek_model_pro">Pro</string>
+    <string name="deepseek_effort_off">Off</string>
+    <string name="deepseek_effort_low">Low</string>
+    <string name="deepseek_effort_high">High</string>
+    <string name="deepseek_effort_max">Max</string>
+    <string name="chat_request_settings_save_failed">Could not save chat settings.</string>
+    <string name="deepseek_reply_details">Reply details</string>
+    <string name="chat_settings_section">Chat</string>
+    <string name="expand_reply_details_by_default">Expand reply details by default</string>
+    <string name="deepseek_reply_cache">DeepSeek cache — %1$s</string>
+    <string name="deepseek_chat_cache">DeepSeek cache for chat — %1$s</string>
+    <string name="deepseek_cache_counts">%1$s (%2$s of %3$s input tokens)</string>
+    <string name="deepseek_reply_no_data">No data</string>
+    <string name="deepseek_reply_endpoint">Server address: %1$s</string>
+    <string name="deepseek_reply_requested_model">Requested model: %1$s</string>
+    <string name="deepseek_reply_response_model">Model reported by API: %1$s</string>
+    <string name="deepseek_reply_requested_effort">Requested reasoning effort: %1$s</string>
 </resources>

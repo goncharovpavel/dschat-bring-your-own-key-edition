@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="deepseek_balance_title">DeepSeek 余额</string>
+    <string name="deepseek_balance_no_data">暂无数据</string>
+    <string name="deepseek_balance_refresh">刷新余额</string>
+    <string name="deepseek_balance_refreshing">正在刷新…</string>
+    <string name="deepseek_balance_no_key">请先添加 DeepSeek API 密钥。</string>
+    <string name="deepseek_balance_request_error">无法刷新余额，请重试。</string>
+    <string name="deepseek_balance_save_error">余额已刷新，但无法保存在此设备上。</string>
+</resources>

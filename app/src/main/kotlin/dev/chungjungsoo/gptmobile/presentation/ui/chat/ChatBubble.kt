@@ -1,11 +1,11 @@
 package dev.chungjungsoo.gptmobile.presentation.ui.chat
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -50,9 +51,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -145,6 +146,8 @@ fun OpponentChatBubble(
     runNotices: List<ChatRunNotice> = emptyList(),
     toolEvents: List<ToolEvent> = emptyList(),
     contentIdentity: Any = text,
+    detailsIdentity: String = contentIdentity.toString(),
+    detailsExpandedByDefault: Boolean = false,
     canEdit: Boolean = false,
     revisionIndexLabel: String? = null,
     canShowPreviousRevision: Boolean = false,
@@ -155,7 +158,9 @@ fun OpponentChatBubble(
     onRetryClick: () -> Unit = {},
     onEditClick: () -> Unit = {},
     onShowPreviousRevision: () -> Unit = {},
-    onShowNextRevision: () -> Unit = {}
+    onShowNextRevision: () -> Unit = {},
+    detailsHeader: @Composable () -> Unit = {},
+    detailsContent: @Composable () -> Unit = {}
 ) {
     val cardColor = CardColors(
         containerColor = MaterialTheme.colorScheme.background,
@@ -170,154 +175,147 @@ fun OpponentChatBubble(
         isRunActive = isLoading
     )
     val contentTimeline = timeline.filter { it.type != AssistantTimelineItemType.NOTICE }
-    val hasUnresolvedToolDetails = hasUnresolvedToolReferences(contentTimeline, toolEvents)
-    val hasDetails = thoughts.isNotBlank() ||
-        toolEvents.isNotEmpty() ||
-        hasUnresolvedToolDetails ||
-        contentTimeline.any {
-            it.type == AssistantTimelineItemType.THINKING ||
-                it.type == AssistantTimelineItemType.LEGACY_ORDER
-        }
     val hasUnavailableOrder = hasUnavailableAssistantOrder(
         timeline = contentTimeline,
         content = text,
         thoughts = thoughts,
         hasToolEvents = toolEvents.isNotEmpty()
     )
-    var isDetailsExpanded by rememberSaveable(contentIdentity) { mutableStateOf(false) }
-    val showAnswerStreamingIndicator = isLoading
-    val showProcessStreamingIndicator = showAnswerStreamingIndicator && text.isBlank()
+    var expansionOverrides by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
+    val isDetailsExpanded = expansionOverrides[detailsIdentity] ?: detailsExpandedByDefault
+    val showProcessStreamingIndicator = isLoading && isDetailsExpanded && text.isBlank()
+    val detailsEnter = expandVertically(animationSpec = defaultSpatialSpec()) +
+        fadeIn(animationSpec = fastEffectsSpec())
+    val detailsExit = shrinkVertically(animationSpec = defaultSpatialSpec()) +
+        fadeOut(animationSpec = fastEffectsSpec())
 
     Column(modifier = modifier) {
-        RunNoticeChips(
-            notices = noticeMessages,
-            modifier = Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp)
-        )
-        AgentRunStatusBlock(
-            run = agentRun,
-            modifier = Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp)
-        )
-
-        if (hasDetails) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 8.dp, top = 8.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                DetailsButton(
-                    isExpanded = isDetailsExpanded,
-                    onClick = { isDetailsExpanded = !isDetailsExpanded }
-                )
-            }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, top = 8.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            DetailsButton(
+                isExpanded = isDetailsExpanded,
+                onClick = {
+                    expansionOverrides = HashMap(expansionOverrides).apply {
+                        put(detailsIdentity, !isDetailsExpanded)
+                    }
+                }
+            )
         }
 
-        AnimatedContent(
-            targetState = isDetailsExpanded && hasDetails,
-            transitionSpec = {
-                fadeIn(animationSpec = fastEffectsSpec()) togetherWith
-                    fadeOut(animationSpec = fastEffectsSpec()) using
-                    SizeTransform(sizeAnimationSpec = { _, _ -> defaultSpatialSpec() })
-            },
-            label = "assistant details"
-        ) { showDetails ->
-            if (showDetails) {
-                Column {
-                    if (contentTimeline.isNotEmpty() && !hasUnavailableOrder) {
-                        AssistantProcessContent(
-                            timeline = contentTimeline,
-                            toolEvents = toolEvents,
-                            showStreamingIndicator = showProcessStreamingIndicator,
-                            contentIdentity = contentIdentity,
-                            onViewFull = onViewFull
-                        )
-                    } else {
-                        LegacyAssistantProcessContent(
-                            thoughts = thoughts,
-                            toolEvents = toolEvents,
-                            contentIdentity = contentIdentity,
-                            showOrderNotice = hasUnavailableOrder,
-                            showStreamingIndicator = showProcessStreamingIndicator,
-                            onViewFull = onViewFull
-                        )
-                    }
-                    QuietAssistantContent(
-                        cardColor = cardColor,
-                        text = text,
-                        attachments = attachments,
-                        showStreamingIndicator = showAnswerStreamingIndicator && text.isNotBlank(),
+        AnimatedVisibility(
+            visible = isDetailsExpanded,
+            enter = detailsEnter,
+            exit = detailsExit
+        ) {
+            Column {
+                detailsHeader()
+                RunNoticeChips(
+                    notices = noticeMessages,
+                    modifier = Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                )
+                AgentRunStatusBlock(
+                    run = agentRun,
+                    modifier = Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                )
+                if (contentTimeline.isNotEmpty() && !hasUnavailableOrder) {
+                    AssistantProcessContent(
+                        timeline = contentTimeline,
+                        toolEvents = toolEvents,
+                        showStreamingIndicator = showProcessStreamingIndicator,
                         contentIdentity = contentIdentity,
-                        isStreaming = isLoading
+                        onViewFull = onViewFull
+                    )
+                } else {
+                    LegacyAssistantProcessContent(
+                        thoughts = thoughts,
+                        toolEvents = toolEvents,
+                        contentIdentity = contentIdentity,
+                        showOrderNotice = hasUnavailableOrder,
+                        showStreamingIndicator = showProcessStreamingIndicator,
+                        onViewFull = onViewFull
                     )
                 }
-            } else {
-                QuietAssistantContent(
-                    cardColor = cardColor,
-                    text = text,
-                    attachments = attachments,
-                    showStreamingIndicator = showAnswerStreamingIndicator,
-                    contentIdentity = contentIdentity,
-                    isStreaming = isLoading
-                )
             }
         }
 
-        if (!isLoading) {
-            Row(
-                modifier = Modifier.padding(start = 16.dp)
-            ) {
-                if (!isError) {
-                    CopyTextIcon(onCopyClick)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    SelectTextIcon(onSelectClick)
-                    if (canEdit) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        EditTextIcon(onEditClick)
-                    }
-                }
-                if (canRetry) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    RetryIcon(onRetryClick)
-                }
-            }
-            if (canRetry) {
-                Text(
-                    text = stringResource(R.string.retry_tools_warning),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, top = 4.dp)
-                )
-            }
+        QuietAssistantContent(
+            cardColor = cardColor,
+            text = text,
+            attachments = attachments,
+            showStreamingIndicator = isLoading && !showProcessStreamingIndicator,
+            contentIdentity = contentIdentity,
+            isStreaming = isLoading
+        )
 
-            revisionIndexLabel?.let { label ->
-                Row(
-                    modifier = Modifier.padding(start = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        enabled = canShowPreviousRevision,
-                        onClick = onShowPreviousRevision
+        AnimatedVisibility(
+            visible = isDetailsExpanded,
+            enter = detailsEnter,
+            exit = detailsExit
+        ) {
+            Column {
+                if (!isLoading) {
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                            contentDescription = stringResource(R.string.previous_revision)
+                        if (!isError) {
+                            CopyTextIcon(onCopyClick)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            SelectTextIcon(onSelectClick)
+                            if (canEdit) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                EditTextIcon(onEditClick)
+                            }
+                        }
+                        if (canRetry) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            RetryIcon(onRetryClick)
+                        }
+                    }
+                    if (canRetry) {
+                        Text(
+                            text = stringResource(R.string.retry_tools_warning),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 4.dp)
                         )
                     }
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    IconButton(
-                        enabled = canShowNextRevision,
-                        onClick = onShowNextRevision
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = stringResource(R.string.next_revision)
-                        )
+
+                    revisionIndexLabel?.let { label ->
+                        Row(
+                            modifier = Modifier.padding(start = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                enabled = canShowPreviousRevision,
+                                onClick = onShowPreviousRevision
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                    contentDescription = stringResource(R.string.previous_revision)
+                                )
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            IconButton(
+                                enabled = canShowNextRevision,
+                                onClick = onShowNextRevision
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = stringResource(R.string.next_revision)
+                                )
+                            }
+                        }
                     }
                 }
+                detailsContent()
             }
         }
     }
@@ -562,7 +560,7 @@ fun GPTMobileIcon(loading: Boolean) {
             .padding(start = 8.dp)
             .size(40.dp)
             .clip(RoundedCornerShape(40.dp))
-            .background(color = Color(0xFF00A67D)),
+            .background(color = colorResource(R.color.ic_gpt_mobile_background)),
         contentAlignment = Alignment.Center
     ) {
         if (loading) {
@@ -703,13 +701,13 @@ private fun MessageFileThumbnail(
                 .background(containerColor)
         ) {
             if (isImage) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_image),
-                    contentDescription = file.name,
-                    modifier = Modifier
+                AttachmentImageThumbnail(
+                    filePath = file.path,
+                    fallbackTint = contentColor,
+                    modifier = Modifier.fillMaxSize(),
+                    fallbackModifier = Modifier
                         .fillMaxWidth()
-                        .padding(8.dp),
-                    tint = contentColor
+                        .padding(8.dp)
                 )
             } else {
                 Icon(

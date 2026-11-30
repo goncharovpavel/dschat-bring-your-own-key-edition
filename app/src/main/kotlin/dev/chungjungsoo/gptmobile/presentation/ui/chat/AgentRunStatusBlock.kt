@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -20,6 +21,7 @@ import dev.chungjungsoo.gptmobile.R
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRun
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunStatus
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunTerminalError
+import dev.chungjungsoo.gptmobile.util.formatAssistantErrorContent
 
 @Composable
 fun RunNoticeChips(notices: List<String>, modifier: Modifier = Modifier) {
@@ -92,9 +94,28 @@ fun AgentRunStatusBlock(run: AgentRun?, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun agentRunTerminalErrorText(error: String): String = when (error) {
-    AgentRunTerminalError.SERVICE_STOPPED -> stringResource(R.string.agent_run_error_service_stopped)
-    else -> error
+private fun agentRunTerminalErrorText(error: String): String =
+    agentRunErrorResource(error)?.let { stringResource(it) } ?: error
+
+@Composable
+internal fun localizedAssistantFailureContent(content: String): String {
+    val resources = LocalResources.current
+    return formatAssistantErrorContent(content) { error, hasPartialResponse ->
+        val description = agentRunErrorResource(error)?.let(resources::getString) ?: error
+        resources.getString(
+            if (hasPartialResponse) R.string.assistant_response_stopped else R.string.assistant_error_message,
+            description
+        )
+    }
+}
+
+private fun agentRunErrorResource(error: String): Int? = when (error) {
+    AgentRunTerminalError.SERVICE_STOPPED -> R.string.agent_run_error_service_stopped
+    AgentRunTerminalError.DEEPSEEK_API_KEY_REJECTED -> R.string.deepseek_error_api_key_rejected
+    AgentRunTerminalError.DEEPSEEK_OUTPUT_LIMIT -> R.string.deepseek_error_output_limit
+    AgentRunTerminalError.DEEPSEEK_CONTENT_FILTER -> R.string.deepseek_error_content_filter
+    AgentRunTerminalError.DEEPSEEK_STREAM_INTERRUPTED -> R.string.deepseek_error_stream_interrupted
+    else -> null
 }
 
 internal fun agentRunDurationSeconds(run: AgentRun): Long? {

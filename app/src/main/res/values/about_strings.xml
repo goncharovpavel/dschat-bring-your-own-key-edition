@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_edition" translatable="false">DeepSeek Edition</string>
+    <string name="about_version">Version</string>
+    <string name="about_version_copy">%1$s · Tap to copy</string>
+    <string name="about_version_unavailable">Unavailable</string>
+    <string name="about_source_code">Source code</string>
+    <string name="about_original_project">Based on GPT Mobile</string>
+    <string name="about_feedback">Feedback</string>
+    <string name="about_feedback_description">Write to the developer</string>
+    <string name="about_gpl_title" translatable="false">GNU General Public License v3</string>
+    <string name="about_app_license">App license</string>
+    <string name="about_third_party_licenses">Third-party library licenses</string>
+</resources>

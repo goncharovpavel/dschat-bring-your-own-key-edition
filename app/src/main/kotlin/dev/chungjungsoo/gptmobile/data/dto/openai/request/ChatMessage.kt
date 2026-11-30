@@ -34,7 +34,10 @@ data class ChatMessage(
     val toolCalls: List<ChatToolCall>? = null,
 
     @SerialName("tool_call_id")
-    val toolCallId: String? = null
+    val toolCallId: String? = null,
+
+    @SerialName("server_tool_calls")
+    val serverToolCalls: JsonArray? = null
 )
 
 @Serializable

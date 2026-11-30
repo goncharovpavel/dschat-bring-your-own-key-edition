@@ -1,5 +1,6 @@
 package dev.chungjungsoo.gptmobile.data.agent.tool
 
+import dev.chungjungsoo.gptmobile.BuildConfig
 import dev.chungjungsoo.gptmobile.data.database.entity.ToolConnection
 import dev.chungjungsoo.gptmobile.data.database.entity.ToolConnectionAuthType
 import dev.chungjungsoo.gptmobile.data.database.entity.ToolConnectionType
@@ -130,7 +131,7 @@ fun mcpOAuthConnectionUid(callbackUri: String): String? = runCatching { URI(call
 
 fun isMcpOAuthCallbackUri(callbackUri: String?): Boolean = callbackUri?.let(::mcpOAuthConnectionUid) != null
 
-const val MCP_OAUTH_SCHEME = "dev.chungjungsoo.gptmobile"
+val MCP_OAUTH_SCHEME: String = BuildConfig.APPLICATION_ID
 const val MCP_OAUTH_HOST = "oauth"
 
 private val MCP_CONNECTION_UID_PATTERN = Regex("[A-Za-z0-9_-]{1,96}")

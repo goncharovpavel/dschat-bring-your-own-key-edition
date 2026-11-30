@@ -1,14 +1,22 @@
 package dev.chungjungsoo.gptmobile.data.network
 
+import dev.chungjungsoo.gptmobile.data.ModelConstants
+import dev.chungjungsoo.gptmobile.data.billing.DeepSeekPricing
+import dev.chungjungsoo.gptmobile.data.database.dao.AgentRunDao
+import dev.chungjungsoo.gptmobile.data.database.dao.DeepSeekRequestCostDao
+import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunTerminalError
+import dev.chungjungsoo.gptmobile.data.database.entity.DeepSeekRequestCost
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ChatCompletionRequest
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.CompactResponsesRequest
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.CompactResponsesResult
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ResponsesRequest
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.ChatCompletionChunk
+import dev.chungjungsoo.gptmobile.data.dto.openai.response.ChatCompletionUsage
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.ErrorDetail
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.ResponseErrorEvent
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.ResponsesStreamEvent
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.UnknownEvent
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 import dev.chungjungsoo.gptmobile.util.applyPlatformStreamingTimeout
 import io.ktor.client.call.body
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -23,22 +31,28 @@ import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.utils.io.readLine
 import java.io.File
-import javax.inject.Inject
+import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 
-class OpenAIAPIImpl @Inject constructor(
-    private val networkClient: NetworkClient
+class OpenAIAPIImpl(
+    private val networkClient: NetworkClient,
+    private val deepSeekRequestCostDao: DeepSeekRequestCostDao? = null,
+    private val agentRunDao: AgentRunDao? = null
 ) : OpenAIAPI {
     override suspend fun uploadFile(
         filePath: String,
@@ -105,19 +119,81 @@ class OpenAIAPIImpl @Inject constructor(
         val apiUrl = config.apiUrl
         val endpoint = if (apiUrl.endsWith("/")) "${apiUrl}chat/completions" else "$apiUrl/chat/completions"
 
-        networkClient().preparePost(endpoint) {
-            retryGenerationRequest()
+        val isDeepSeek = ModelConstants.isDeepSeekEndpoint(apiUrl)
+        val requestBody = NetworkClient.openAIJson.encodeToString(request)
+        require(!isDeepSeek || requestBody.toByteArray(Charsets.UTF_8).size <= 48 * 1024 * 1024) {
+            "The conversation is too large to send. Remove images or shorten the context."
+        }
+        val runId = config.requestRunId.takeIf { isDeepSeek }
+        if (runId != null) {
+            agentRunDao?.recordDeepSeekRequest(
+                runId = runId,
+                endpoint = endpoint.substringBefore('?').substringBefore('#'),
+                model = request.model,
+                effort = if (request.thinking?.type == "disabled") DeepSeekReasoningEffort.OFF.value else request.reasoningEffort
+            )
+        }
+        val requestTime = Instant.now()
+        val rates = if (isDeepSeek) DeepSeekPricing.ratesFor(request.model, requestTime) else null
+        val attemptId = if (isDeepSeek && deepSeekRequestCostDao != null) {
+            UUID.randomUUID().toString().also { id ->
+                deepSeekRequestCostDao.start(
+                    DeepSeekRequestCost(
+                        attemptId = id,
+                        chatId = config.chatId,
+                        runId = config.requestRunId,
+                        requestedModel = request.model,
+                        startedAtMillis = requestTime.toEpochMilli(),
+                        cachedInputRate = rates?.cachedInput,
+                        uncachedInputRate = rates?.uncachedInput,
+                        outputRate = rates?.output
+                    )
+                )
+            }
+        } else {
+            null
+        }
+        suspend fun recordUsage(usage: ChatCompletionUsage?, costNanoUsd: Long?) {
+            if (attemptId != null) {
+                withContext(NonCancellable) {
+                    deepSeekRequestCostDao?.recordUsage(
+                        attemptId,
+                        usage?.let { NetworkClient.openAIJson.encodeToString(it) },
+                        costNanoUsd
+                    )
+                }
+            }
+        }
+
+        val client = if (config.allowRedirects) networkClient() else networkClient.withoutRedirects()
+        client.preparePost(endpoint) {
+            // Replaying a request with an unknown server outcome could incur a second charge.
+            if (!isDeepSeek) retryGenerationRequest()
             applyPlatformStreamingTimeout(timeoutSeconds)
             contentType(ContentType.Application.Json)
-            setBody(NetworkClient.openAIJson.encodeToString(request))
+            setBody(requestBody)
             accept(ContentType.Text.EventStream)
             config.token?.let { bearerAuth(it) }
         }.execute { response ->
             if (!response.status.isSuccess()) {
                 val errorBody = response.body<String>()
+                if (attemptId != null) {
+                    val usage = runCatching {
+                        NetworkClient.openAIJson.decodeFromString<ChatCompletionChunk>(errorBody).usage
+                    }.getOrNull()
+                    if (usage != null) {
+                        recordUsage(usage, rates?.estimateNanoUsd(usage))
+                    } else if (response.status == HttpStatusCode.Unauthorized) {
+                        recordUsage(null, 0L)
+                    }
+                }
                 throwIfToolDefinitionsRejected(response.status.value, !request.tools.isNullOrEmpty(), errorBody)
 
-                val errorMessage = openAiFailureMessage(response.status.value, errorBody)
+                val errorMessage = if (isDeepSeek && response.status == HttpStatusCode.Unauthorized) {
+                    AgentRunTerminalError.DEEPSEEK_API_KEY_REJECTED
+                } else {
+                    openAiFailureMessage(response.status.value, errorBody).redactToken(config.token)
+                }
 
                 emit(
                     ChatCompletionChunk(
@@ -132,14 +208,18 @@ class OpenAIAPIImpl @Inject constructor(
             }
 
             // Success - read SSE stream
-            val channel = response.bodyAsChannel()
-            while (!channel.isClosedForRead) {
-                val line = channel.readLine() ?: break
+            val lineReader = Utf8SseLineReader(response.bodyAsChannel())
+            var finished = false
+            var recordedResponseModel = false
+            while (true) {
+                val line = lineReader.readLine() ?: break
 
                 if (line.startsWith("data: ")) {
                     val data = line.removePrefix("data: ").trim()
-                    // OpenAI sends "[DONE]" as final message
-                    if (data == "[DONE]") break
+                    if (data == "[DONE]") {
+                        finished = true
+                        break
+                    }
 
                     val chunk = try {
                         NetworkClient.openAIJson.decodeFromString<ChatCompletionChunk>(data)
@@ -147,8 +227,31 @@ class OpenAIAPIImpl @Inject constructor(
                         // Skip malformed chunks.
                         continue
                     }
-                    emit(chunk)
+                    if (runId != null && !recordedResponseModel && chunk.error == null) {
+                        chunk.model?.takeIf { it.isNotBlank() }?.let { model ->
+                            agentRunDao?.recordDeepSeekResponseModel(runId, model.redactToken(config.token))
+                            recordedResponseModel = true
+                        }
+                    }
+                    chunk.usage?.let { usage -> recordUsage(usage, rates?.estimateNanoUsd(usage)) }
+                    val error = chunk.error
+                    if (error != null) {
+                        emit(chunk.copy(error = error.copy(message = error.message.redactToken(config.token))))
+                        if (isDeepSeek) return@execute
+                    } else {
+                        emit(chunk)
+                    }
                 }
+            }
+            if (isDeepSeek && !finished) {
+                emit(
+                    ChatCompletionChunk(
+                        error = ErrorDetail(
+                            message = AgentRunTerminalError.DEEPSEEK_STREAM_INTERRUPTED,
+                            type = "network_error"
+                        )
+                    )
+                )
             }
         }
     }.catch { e ->
@@ -165,7 +268,7 @@ class OpenAIAPIImpl @Inject constructor(
         emit(
             ChatCompletionChunk(
                 error = ErrorDetail(
-                    message = errorMessage,
+                    message = errorMessage.redactToken(config.token),
                     type = "network_error"
                 )
             )
@@ -277,6 +380,8 @@ class OpenAIAPIImpl @Inject constructor(
         "HTTP $statusCode: $errorBody"
     }
 }
+
+private fun String.redactToken(token: String?): String = if (token.isNullOrEmpty()) this else replace(token, "[redacted]")
 
 @Serializable
 internal data class OpenAIErrorResponse(

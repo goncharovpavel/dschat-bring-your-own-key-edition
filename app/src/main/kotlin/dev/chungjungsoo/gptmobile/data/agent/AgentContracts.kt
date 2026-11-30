@@ -5,6 +5,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 
 sealed interface ProviderEvent {
+    data object WebSearchFailed : ProviderEvent
+    data class WebSearchState(val active: Boolean) : ProviderEvent
+    data class WebMetadata(val json: String) : ProviderEvent
     data class ThinkingDelta(val text: String) : ProviderEvent
     data class TextDelta(val text: String) : ProviderEvent
     data class ToolCall(val callId: String, val name: String, val arguments: JsonObject) : ProviderEvent

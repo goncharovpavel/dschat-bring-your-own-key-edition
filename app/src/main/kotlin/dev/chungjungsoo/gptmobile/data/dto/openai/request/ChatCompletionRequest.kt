@@ -52,16 +52,24 @@ data class ChatCompletionRequest(
 
     @SerialName("tools")
     @EncodeDefault(EncodeDefault.Mode.NEVER)
-    val tools: List<ChatFunctionTool>? = null
+    val tools: List<ChatFunctionTool>? = null,
+
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val thinking: ChatCompletionThinking? = null
 )
 
+@Serializable
+data class ChatCompletionThinking(val type: String)
+
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class ChatFunctionTool(
     @SerialName("type")
     val type: String = "function",
 
     @SerialName("function")
-    val function: ChatFunctionDefinition
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val function: ChatFunctionDefinition? = null
 ) {
     constructor(name: String, description: String, parameters: JsonObject) : this(
         function = ChatFunctionDefinition(name, description, parameters)

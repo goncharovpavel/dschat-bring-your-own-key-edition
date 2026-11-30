@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -44,16 +46,20 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +68,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -86,7 +93,9 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.TextStyle
@@ -101,9 +110,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chungjungsoo.gptmobile.R
+import dev.chungjungsoo.gptmobile.data.ModelConstants
+import dev.chungjungsoo.gptmobile.data.billing.DeepSeekCacheSummary
+import dev.chungjungsoo.gptmobile.data.billing.DeepSeekCostSummary
+import dev.chungjungsoo.gptmobile.data.context.DeepSeekContext
+import dev.chungjungsoo.gptmobile.data.context.outputReserveTokens
 import dev.chungjungsoo.gptmobile.data.database.entity.ACTIVE_REVISION_LATEST
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRun
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunStatus
+import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunTerminalError
 import dev.chungjungsoo.gptmobile.data.database.entity.MessageV2
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
 import dev.chungjungsoo.gptmobile.data.database.entity.ToolEvent
@@ -111,8 +126,13 @@ import dev.chungjungsoo.gptmobile.data.database.entity.effectiveContent
 import dev.chungjungsoo.gptmobile.data.database.entity.effectiveRunId
 import dev.chungjungsoo.gptmobile.data.database.entity.effectiveThoughts
 import dev.chungjungsoo.gptmobile.data.database.entity.effectiveTimeline
+import dev.chungjungsoo.gptmobile.data.database.entity.effectiveWebSources
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
+import dev.chungjungsoo.gptmobile.presentation.common.ChatDisplayPreferencesViewModel
+import dev.chungjungsoo.gptmobile.presentation.ui.setting.APIKeyDialog
 import dev.chungjungsoo.gptmobile.util.isAssistantErrorMessage
 import java.io.File
+import java.net.URI
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -125,6 +145,8 @@ fun ChatScreen(
     onBackAction: () -> Unit,
     onNavigateToLocalModels: () -> Unit = {}
 ) {
+    val chatDisplayPreferences: ChatDisplayPreferencesViewModel = hiltViewModel()
+    val expandRepliesByDefault by chatDisplayPreferences.expandRepliesByDefault.collectAsStateWithLifecycle()
     val containerSize = LocalWindowInfo.current.containerSize
     val screenWidthDp = with(LocalDensity.current) { containerSize.width.toDp() }
     val focusManager = LocalFocusManager.current
@@ -135,6 +157,11 @@ fun ChatScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     val chatRoom by chatViewModel.chatRoom.collectAsStateWithLifecycle()
+    val deepSeekChatCost by chatViewModel.deepSeekChatCost.collectAsStateWithLifecycle()
+    val deepSeekChatCache by chatViewModel.deepSeekChatCache.collectAsStateWithLifecycle()
+    val deepSeekDeviceCost by chatViewModel.deepSeekDeviceCost.collectAsStateWithLifecycle()
+    val deepSeekRunCosts by chatViewModel.deepSeekRunCosts.collectAsStateWithLifecycle()
+    val deepSeekRunCaches by chatViewModel.deepSeekRunCaches.collectAsStateWithLifecycle()
     val groupedMessages by chatViewModel.groupedMessages.collectAsStateWithLifecycle()
     val listState = rememberChatListState(groupedMessages.userMessages.size)
     val isUserDragging by listState.interactionSource.collectIsDraggedAsState()
@@ -144,6 +171,7 @@ fun ChatScreen(
     val toolEventsByRun by chatViewModel.toolEventsByRun.collectAsStateWithLifecycle()
     val indexStates by chatViewModel.indexStates.collectAsStateWithLifecycle()
     val loadingStates by chatViewModel.loadingStates.collectAsStateWithLifecycle()
+    val deepSeekApiKeyRepair by chatViewModel.deepSeekApiKeyRepair.collectAsStateWithLifecycle()
     val isChatTitleDialogOpen by chatViewModel.isChatTitleDialogOpen.collectAsStateWithLifecycle()
     val isChatModelDialogOpen by chatViewModel.isChatModelDialogOpen.collectAsStateWithLifecycle()
     val chatContextState by chatViewModel.chatContextState.collectAsStateWithLifecycle()
@@ -157,12 +185,28 @@ fun ChatScreen(
     val appEnabledPlatforms by chatViewModel.enabledPlatformsInApp.collectAsStateWithLifecycle()
     val appAllPlatforms by chatViewModel.platformsInApp.collectAsStateWithLifecycle()
     val chatPlatformModels by chatViewModel.chatPlatformModels.collectAsStateWithLifecycle()
+    val deepSeekModelSettings by chatViewModel.deepSeekModelSettings.collectAsStateWithLifecycle()
+    val searchingRunIds by chatViewModel.searchingRunIds.collectAsStateWithLifecycle()
     val downloadedLocalModels by chatViewModel.downloadedLocalModels.collectAsStateWithLifecycle()
+    val deepSeekPlatforms = appAllPlatforms.filter { ModelConstants.isDeepSeekEndpoint(it.apiUrl) }
+    val deepSeekUids = deepSeekPlatforms.mapTo(mutableSetOf()) { it.uid }
+    val enabledDeepSeekPlatforms = deepSeekPlatforms.filter {
+        it.enabled && it.uid in chatViewModel.enabledPlatformsInChat
+    }
+    val attachmentsEnabled = enabledDeepSeekPlatforms.all {
+        deepSeekModelSettings.attachments(resolvePlatformModel(it, chatPlatformModels, deepSeekModelSettings).model)
+    }
+    var deepSeekSettingsPlatformUid by rememberSaveable { mutableStateOf<String?>(null) }
     val enabledPlatformLookup = remember(appEnabledPlatforms) { appEnabledPlatforms.associateBy { it.uid } }
     val canUseChat = (chatViewModel.enabledPlatformsInChat.toSet() - appEnabledPlatforms.map { it.uid }.toSet()).isEmpty()
     val isIdle = loadingStates.all { it == ChatViewModel.LoadingState.Idle } && !isContextBusy
     val context = LocalContext.current
     val lastMessageIndex = groupedMessages.userMessages.lastIndex
+    val firstContextUserMessageId = groupedMessages.assistantMessages.getOrNull(lastMessageIndex)
+        ?.getOrNull(indexStates.getOrElse(lastMessageIndex) { 0 })
+        ?.effectiveRunId()
+        ?.let(agentRunsById::get)
+        ?.firstContextUserMessageId
     var requestedNotificationPermission by rememberSaveable { mutableStateOf(false) }
     var sendAfterNotificationPermission by rememberSaveable { mutableStateOf(false) }
     var sendAfterLocalNetworkPermission by rememberSaveable { mutableStateOf(false) }
@@ -241,13 +285,20 @@ fun ChatScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             ChatTopBar(
-                chatRoom.title,
+                if (chatRoom.id == 0) stringResource(R.string.untitled_chat) else chatRoom.title,
                 chatRoom.id > 0,
                 chatViewModel.enabledPlatformsInChat.isNotEmpty(),
                 onBackAction,
                 scrollBehavior,
                 chatViewModel::openChatTitleDialog,
-                chatViewModel::openChatModelDialog,
+                {
+                    val deepSeekPlatformUid = enabledDeepSeekPlatforms.singleOrNull()?.uid
+                    if (deepSeekPlatformUid != null && chatViewModel.enabledPlatformsInChat.size == 1) {
+                        deepSeekSettingsPlatformUid = deepSeekPlatformUid
+                    } else {
+                        chatViewModel.openChatModelDialog()
+                    }
+                },
                 onExportChatItemClick = { exportChat(context, chatViewModel) },
                 onChatContextItemClick = {
                     val selected = chatViewModel.enabledPlatformsInChat
@@ -267,6 +318,9 @@ fun ChatScreen(
                 .navigationBarsPadding()
                 .imePadding()
         ) {
+            if (deepSeekDeviceCost.hasAttempts || chatViewModel.enabledPlatformsInChat.any { it in deepSeekUids }) {
+                ChatCostTotals(deepSeekChatCost, deepSeekDeviceCost)
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -280,11 +334,20 @@ fun ChatScreen(
                         items = groupedMessages.userMessages,
                         key = { index, message -> chatMessagePairKey(message, index) }
                     ) { index, message ->
+                        if (message.id == firstContextUserMessageId) {
+                            ChatContextBoundary()
+                        }
                         ChatMessagePair(
                             messageIndex = index,
                             message = message,
                             assistantMessages = groupedMessages.assistantMessages.getOrNull(index) ?: emptyList(),
                             agentRunsById = agentRunsById,
+                            searchingRunIds = searchingRunIds,
+                            deepSeekRunCosts = deepSeekRunCosts,
+                            deepSeekRunCaches = deepSeekRunCaches,
+                            deepSeekChatCache = deepSeekChatCache,
+                            expandRepliesByDefault = expandRepliesByDefault,
+                            deepSeekUids = deepSeekUids,
                             runNoticesById = runNoticesById,
                             toolEventsByRun = toolEventsByRun,
                             platformIndexState = indexStates.getOrElse(index) { 0 },
@@ -306,6 +369,7 @@ fun ChatScreen(
                             onPlatformClick = chatViewModel::updateChatPlatformIndex,
                             onSelectText = chatViewModel::openSelectTextSheet,
                             onRetry = chatViewModel::retryChat,
+                            onReplaceDeepSeekApiKey = chatViewModel::openDeepSeekApiKeyRepair,
                             onShowPreviousRevision = chatViewModel::showPreviousAssistantRevision,
                             onShowNextRevision = chatViewModel::showNextAssistantRevision
                         )
@@ -334,13 +398,46 @@ fun ChatScreen(
                 }
             }
 
+            if (chatRoom.id >= 0 && enabledDeepSeekPlatforms.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    enabledDeepSeekPlatforms.forEach { platform ->
+                        val resolvedPlatform = resolvePlatformModel(platform, chatPlatformModels, deepSeekModelSettings)
+                        val model = resolvedPlatform.model
+                        val effort = effectiveDeepSeekEffort(
+                            resolvedPlatform,
+                            DeepSeekReasoningEffort.fromValue(chatRoom.deepSeekReasoningEffort),
+                            deepSeekModelSettings
+                        ) ?: DeepSeekReasoningEffort.OFF
+                        AssistChip(
+                            onClick = { deepSeekSettingsPlatformUid = platform.uid },
+                            label = {
+                                Text(stringResource(R.string.deepseek_request_summary, deepSeekModelLabel(model), deepSeekEffortLabel(effort)))
+                            }
+                        )
+                    }
+                }
+            }
+
             ChatInputBox(
                 inputState = chatViewModel.question,
-                chatEnabled = canUseChat,
+                chatEnabled = canUseChat && chatRoom.id >= 0,
                 sendButtonEnabled = isIdle,
                 isRunning = !isIdle,
                 selectedAttachments = selectedAttachments,
+                showWebSearch = chatRoom.id >= 0 && enabledDeepSeekPlatforms.any {
+                    deepSeekModelSettings.webSearch(resolvePlatformModel(it, chatPlatformModels, deepSeekModelSettings).model)
+                },
+                webSearchSelected = chatRoom.webSearchEnabled,
+                attachmentsEnabled = attachmentsEnabled,
+                onToggleWebSearch = chatViewModel::toggleWebSearch,
                 onFileSelected = { filePath -> chatViewModel.addSelectedFile(filePath) },
+                onFileCopyFailed = chatViewModel::notifyAttachmentCopyFailed,
                 onFileRemoved = { filePath -> chatViewModel.removeSelectedFile(filePath) },
                 onCancelButtonClick = chatViewModel::cancelActiveRuns
             ) {
@@ -363,6 +460,34 @@ fun ChatScreen(
             }
         }
 
+        enabledDeepSeekPlatforms.firstOrNull { it.uid == deepSeekSettingsPlatformUid }?.let { platform ->
+            val resolvedPlatform = resolvePlatformModel(platform, chatPlatformModels, deepSeekModelSettings)
+            DeepSeekRequestSettingsDialog(
+                currentModel = resolvedPlatform.model,
+                currentEffort = resolvedPlatform.deepSeekEffort(chatRoom.deepSeekReasoningEffort),
+                models = deepSeekModelSettings.enabledModels,
+                reasoningDisabledModels = deepSeekModelSettings.enabledModels.filterTo(mutableSetOf()) {
+                    deepSeekModelSettings.reasoningOverride(it) == false
+                },
+                onApply = { model, effort ->
+                    chatViewModel.updateDeepSeekRequestSettings(platform.uid, model, effort)
+                    deepSeekSettingsPlatformUid = null
+                },
+                onDismiss = { deepSeekSettingsPlatformUid = null }
+            )
+        }
+
+        deepSeekApiKeyRepair?.let { repair ->
+            APIKeyDialog(
+                titleResId = R.string.replace_deepseek_api_key,
+                isRequired = true,
+                isSaving = repair.isSaving,
+                errorMessage = if (repair.saveFailed) stringResource(R.string.deepseek_api_key_save_failed) else null,
+                onConfirmRequest = chatViewModel::replaceDeepSeekApiKey,
+                onDismissRequest = chatViewModel::closeDeepSeekApiKeyRepair
+            )
+        }
+
         if (isChatTitleDialogOpen) {
             ChatTitleDialog(
                 initialTitle = chatRoom.title,
@@ -383,6 +508,7 @@ fun ChatScreen(
             )
         }
         chatContextState?.let { state ->
+            val isDeepSeek = DeepSeekContext.modelLimit(state.platform) != null
             ChatContextDialog(
                 platformName = state.platform.name,
                 model = state.settings.model,
@@ -392,8 +518,9 @@ fun ChatScreen(
                 supportsResumableReplies = state.settings.supportsResumableReplies,
                 canCompact = chatRoom.id > 0 && isIdle && state.settings.canCompact,
                 maxContextWindowTokens = state.settings.detectedContextWindowTokens.takeIf {
-                    state.platform.compatibleType == dev.chungjungsoo.gptmobile.data.model.ClientType.LITERT_LM
+                    isDeepSeek || state.platform.compatibleType == dev.chungjungsoo.gptmobile.data.model.ClientType.LITERT_LM
                 },
+                minContextWindowTokens = if (isDeepSeek) outputReserveTokens(state.platform) + 1 else null,
                 onConfirm = chatViewModel::saveChatContextSettings,
                 onDismiss = chatViewModel::closeChatContextSettings
             )
@@ -404,9 +531,13 @@ fun ChatScreen(
             }
             ChatModelDialog(
                 platformOrder = chatViewModel.enabledPlatformsInChat,
-                initialModels = chatPlatformModels,
+                initialModels = chatPlatformModels + deepSeekPlatforms.associate { platform ->
+                    platform.uid to resolvePlatformModel(platform, chatPlatformModels, deepSeekModelSettings).model
+                },
                 platformNames = platformNames,
                 platformClientTypes = appAllPlatforms.associate { it.uid to it.compatibleType },
+                deepSeekPlatformUids = deepSeekUids,
+                enabledDeepSeekModels = deepSeekModelSettings.enabledModels,
                 downloadedLocalModels = downloadedLocalModels,
                 onNavigateToLocalModels = onNavigateToLocalModels,
                 onDismissRequest = chatViewModel::closeChatModelDialog,
@@ -423,6 +554,7 @@ fun ChatScreen(
                     UserMessageEditDialog(
                         initialQuestion = session.message,
                         attachments = session.attachments,
+                        attachmentsEnabled = attachmentsEnabled,
                         onFileSelected = chatViewModel::addMessageEditFile,
                         onCopyFailed = chatViewModel::notifyAttachmentCopyFailed,
                         onFileRemoved = chatViewModel::removeMessageEditFile,
@@ -439,6 +571,7 @@ fun ChatScreen(
                     AssistantMessageEditDialog(
                         initialMessage = session.message,
                         attachments = session.attachments,
+                        attachmentsEnabled = attachmentsEnabled,
                         onFileSelected = chatViewModel::addMessageEditFile,
                         onCopyFailed = chatViewModel::notifyAttachmentCopyFailed,
                         onFileRemoved = chatViewModel::removeMessageEditFile,
@@ -470,11 +603,34 @@ fun ChatScreen(
 }
 
 @Composable
+private fun ChatContextBoundary() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        HorizontalDivider(modifier = Modifier.weight(1f))
+        Text(
+            text = stringResource(R.string.deepseek_context_boundary),
+            modifier = Modifier.padding(horizontal = 8.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        HorizontalDivider(modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
 private fun ChatMessagePair(
     messageIndex: Int,
     message: MessageV2,
     assistantMessages: List<MessageV2>,
     agentRunsById: Map<String, AgentRun>,
+    searchingRunIds: Set<String>,
+    deepSeekRunCosts: Map<String, DeepSeekCostSummary>,
+    deepSeekRunCaches: Map<String, DeepSeekCacheSummary>,
+    deepSeekChatCache: DeepSeekCacheSummary,
+    expandRepliesByDefault: Boolean,
+    deepSeekUids: Set<String>,
     runNoticesById: Map<String, List<ChatRunNotice>>,
     toolEventsByRun: Map<String, List<ToolEvent>>,
     platformIndexState: Int,
@@ -492,6 +648,7 @@ private fun ChatMessagePair(
     onPlatformClick: (Int, Int) -> Unit,
     onSelectText: (String) -> Unit,
     onRetry: (Int, Int) -> Unit,
+    onReplaceDeepSeekApiKey: (String) -> Unit,
     onShowPreviousRevision: (Int, Int) -> Unit,
     onShowNextRevision: (Int, Int) -> Unit
 ) {
@@ -515,7 +672,13 @@ private fun ChatMessagePair(
         loadingStates.getOrElse(platformIndexState) { ChatViewModel.LoadingState.Idle } == ChatViewModel.LoadingState.Loading
     val canEdit = canUseChat && isIdle
     val canRetry = canUseChat && isActiveMessage && !isCurrentPlatformLoading
-    val isError = agentRun?.status == AgentRunStatus.FAILED && isAssistantErrorMessage(assistantContent)
+    val hasFailed = agentRun?.status == AgentRunStatus.FAILED
+    val isError = hasFailed && isAssistantErrorMessage(assistantContent)
+    val displayedAssistantContent = if (hasFailed) localizedAssistantFailureContent(assistantContent) else assistantContent
+    val canReplaceDeepSeekApiKey = canRetry && isIdle &&
+        selectedAssistantMessage?.activeRevisionIndex == ACTIVE_REVISION_LATEST &&
+        agentRun?.terminalError == AgentRunTerminalError.DEEPSEEK_API_KEY_REJECTED &&
+        enabledPlatformLookup[selectedPlatformUid]?.let { ModelConstants.isDeepSeekEndpoint(it.apiUrl) } == true
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -540,33 +703,20 @@ private fun ChatMessagePair(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                GPTMobileIcon(
-                    loading = shouldShowReplyLoadingIndicator(
-                        isActiveMessage = isActiveMessage,
-                        loadingStates = loadingStates
-                    )
-                )
-                if (enabledPlatformsInChat.size > 1) {
-                    Row(
-                        modifier = Modifier
-                            .padding(horizontal = 16.dp)
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        enabledPlatformsInChat.forEachIndexed { platformIndex, uid ->
-                            PlatformButton(
-                                name = enabledPlatformLookup[uid]?.name ?: stringResource(R.string.unknown),
-                                selected = platformIndexState == platformIndex,
-                                onPlatformClick = { onPlatformClick(messageIndex, platformIndex) }
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                        }
+            if (enabledPlatformsInChat.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    enabledPlatformsInChat.forEachIndexed { platformIndex, uid ->
+                        PlatformButton(
+                            name = enabledPlatformLookup[uid]?.name ?: stringResource(R.string.unknown),
+                            selected = platformIndexState == platformIndex,
+                            onPlatformClick = { onPlatformClick(messageIndex, platformIndex) }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                     }
                 }
             }
@@ -579,7 +729,7 @@ private fun ChatMessagePair(
                 canRetry = canRetry,
                 isLoading = isActiveMessage && isCurrentPlatformLoading,
                 isError = isError,
-                text = assistantContent,
+                text = displayedAssistantContent,
                 thoughts = assistantThoughts,
                 timeline = assistantTimeline,
                 attachments = selectedAssistantMessage?.attachments.orEmpty().map { it.filePathForDisplay },
@@ -587,6 +737,8 @@ private fun ChatMessagePair(
                 runNotices = selectedRunId?.let(runNoticesById::get).orEmpty(),
                 toolEvents = toolEvents,
                 contentIdentity = "$messageIndex:$selectedPlatformUid:${selectedRunId.orEmpty()}:${selectedAssistantMessage?.activeRevisionIndex}",
+                detailsIdentity = "${chatMessagePairKey(message, messageIndex)}:$selectedPlatformUid",
+                detailsExpandedByDefault = expandRepliesByDefault,
                 revisionIndexLabel = selectedAssistantMessage?.let { assistantMessage ->
                     val totalRevisions = assistantMessage.revisions.size + 1
                     if (assistantMessage.activeRevisionIndex == ACTIVE_REVISION_LATEST) {
@@ -605,23 +757,65 @@ private fun ChatMessagePair(
                 },
                 canShowPreviousRevision = canShowPreviousRevision,
                 canShowNextRevision = canShowNextRevision,
-                onCopyClick = { onCopyText(assistantContent) },
-                onSelectClick = { onSelectText(assistantContent) },
+                onCopyClick = { onCopyText(displayedAssistantContent) },
+                onSelectClick = { onSelectText(displayedAssistantContent) },
                 onViewFull = onSelectText,
                 onRetryClick = { onRetry(messageIndex, platformIndexState) },
                 onEditClick = { onEditAssistant(messageIndex, platformIndexState) },
                 onShowPreviousRevision = { onShowPreviousRevision(messageIndex, platformIndexState) },
-                onShowNextRevision = { onShowNextRevision(messageIndex, platformIndexState) }
-            )
+                onShowNextRevision = { onShowNextRevision(messageIndex, platformIndexState) },
+                detailsHeader = {
+                    GPTMobileIcon(
+                        loading = shouldShowReplyLoadingIndicator(
+                            isActiveMessage = isActiveMessage,
+                            loadingStates = loadingStates
+                        )
+                    )
+                }
+            ) {
+                if (selectedRunId != null && selectedRunId in searchingRunIds && isCurrentPlatformLoading) {
+                    Text(stringResource(R.string.web_search_searching), style = MaterialTheme.typography.bodySmall)
+                }
+                val uriHandler = LocalUriHandler.current
+                val sources = selectedAssistantMessage?.effectiveWebSources().orEmpty()
+                if (sources.isNotEmpty()) {
+                    Text(stringResource(R.string.web_search_sources), style = MaterialTheme.typography.labelLarge)
+                    sources.forEach { source ->
+                        val domain = URI(source.url).host
+                        TextButton(onClick = { runCatching { uriHandler.openUri(source.url) } }) {
+                            Text(if (source.title == domain) domain else "${source.title} ($domain)")
+                        }
+                    }
+                }
+                if (canReplaceDeepSeekApiKey) {
+                    TextButton(onClick = { onReplaceDeepSeekApiKey(selectedPlatformUid) }) {
+                        Text(stringResource(R.string.replace_deepseek_api_key))
+                    }
+                }
+                val replyCost = selectedRunId?.let(deepSeekRunCosts::get)
+                if (replyCost != null && (!isCurrentPlatformLoading || replyCost.knownAttempts > 0)) {
+                    ReplyCost(replyCost)
+                }
+                if (selectedAssistantMessage != null && (!isActiveMessage || !isCurrentPlatformLoading) &&
+                    (agentRun?.requestEndpoint != null || selectedAssistantMessage.platformType in deepSeekUids || replyCost != null)
+                ) {
+                    DeepSeekReplyDetails(
+                        run = agentRun,
+                        identity = "$messageIndex:$selectedPlatformUid:${selectedRunId.orEmpty()}",
+                        replyCache = selectedRunId?.let(deepSeekRunCaches::get) ?: DeepSeekCacheSummary(),
+                        chatCache = deepSeekChatCache
+                    )
+                }
+            }
         }
     }
 }
 
-private fun chatMessagePairKey(message: MessageV2, index: Int): String = if (message.id > 0) {
-    "message-${message.id}"
-} else {
+private fun PlatformV2.deepSeekEffort(value: String?): DeepSeekReasoningEffort =
+    DeepSeekReasoningEffort.fromValue(value) ?: if (reasoning) DeepSeekReasoningEffort.HIGH else DeepSeekReasoningEffort.OFF
+
+private fun chatMessagePairKey(message: MessageV2, index: Int): String =
     "message-${message.createdAt}-$index"
-}
 
 internal fun shouldShowReplyLoadingIndicator(
     isActiveMessage: Boolean,
@@ -833,7 +1027,12 @@ fun ChatInputBox(
     sendButtonEnabled: Boolean = true,
     isRunning: Boolean = false,
     selectedAttachments: List<ChatAttachmentDraft> = emptyList(),
+    attachmentsEnabled: Boolean = true,
+    showWebSearch: Boolean = false,
+    webSearchSelected: Boolean = false,
+    onToggleWebSearch: () -> Unit = {},
     onFileSelected: (String) -> Unit = {},
+    onFileCopyFailed: () -> Unit = {},
     onFileRemoved: (String) -> Unit = {},
     onCancelButtonClick: () -> Unit = {},
     onSendButtonClick: () -> Unit = {}
@@ -853,7 +1052,7 @@ fun ChatInputBox(
                 val filePath = withContext(Dispatchers.IO) {
                     copyFileToAppDirectory(context, it)
                 }
-                filePath?.let { path -> onFileSelected(path) }
+                if (filePath != null) onFileSelected(filePath) else onFileCopyFailed()
             }
         }
     }
@@ -887,14 +1086,40 @@ fun ChatInputBox(
                             .padding(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(
-                            enabled = chatEnabled,
-                            onClick = { filePickerLauncher.launch("image/*") }
-                        ) {
-                            Icon(
-                                imageVector = ImageVector.vectorResource(R.drawable.ic_attach_file),
-                                contentDescription = stringResource(R.string.attach_file)
-                            )
+                        if (attachmentsEnabled) {
+                            IconButton(
+                                enabled = chatEnabled,
+                                onClick = { filePickerLauncher.launch("image/*") }
+                            ) {
+                                Icon(
+                                    imageVector = ImageVector.vectorResource(R.drawable.ic_attach_file),
+                                    contentDescription = stringResource(R.string.attach_file)
+                                )
+                            }
+                        }
+                        if (showWebSearch) {
+                            IconToggleButton(checked = webSearchSelected, enabled = chatEnabled && !isRunning, onCheckedChange = { onToggleWebSearch() }) {
+                                Box(modifier = Modifier.size(26.dp)) {
+                                    Icon(
+                                        imageVector = ImageVector.vectorResource(R.drawable.ic_globe),
+                                        contentDescription = stringResource(R.string.flash_web_search),
+                                        modifier = Modifier.size(24.dp),
+                                        tint = if (webSearchSelected) MaterialTheme.colorScheme.primary else LocalContentColor.current
+                                    )
+                                    if (webSearchSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .size(14.dp)
+                                                .background(MaterialTheme.colorScheme.surfaceContainerHigh, CircleShape)
+                                                .testTag("web_search_check"),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
                         }
                         Box(
                             modifier = Modifier
@@ -912,7 +1137,7 @@ fun ChatInputBox(
                             }
                         }
                         IconButton(
-                            enabled = isRunning || (chatEnabled && sendButtonEnabled && hasQuestionText),
+                            enabled = isRunning || (chatEnabled && sendButtonEnabled && (hasQuestionText || selectedAttachments.any { it.status != ChatAttachmentDraft.Status.Failed })),
                             onClick = if (isRunning) onCancelButtonClick else onSendButtonClick
                         ) {
                             if (isRunning) {
@@ -974,11 +1199,11 @@ internal fun FileThumbnail(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             if (isImage) {
-                Icon(
-                    imageVector = ImageVector.vectorResource(R.drawable.ic_image),
-                    contentDescription = file.name,
+                AttachmentImageThumbnail(
+                    filePath = file.path,
+                    fallbackTint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.fillMaxSize(),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    fallbackModifier = Modifier.fillMaxSize()
                 )
             } else {
                 Icon(

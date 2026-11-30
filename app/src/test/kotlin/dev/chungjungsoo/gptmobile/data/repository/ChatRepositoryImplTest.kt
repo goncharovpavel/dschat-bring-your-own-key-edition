@@ -10,8 +10,12 @@ import dev.chungjungsoo.gptmobile.data.agent.tool.McpOAuthClient
 import dev.chungjungsoo.gptmobile.data.agent.tool.McpOAuthCoordinator
 import dev.chungjungsoo.gptmobile.data.catalog.CatalogCapabilities
 import dev.chungjungsoo.gptmobile.data.catalog.CatalogEntry
+import dev.chungjungsoo.gptmobile.data.context.ApiErrorKind
+import dev.chungjungsoo.gptmobile.data.context.CompactionStatus
 import dev.chungjungsoo.gptmobile.data.context.ContextBuilder
+import dev.chungjungsoo.gptmobile.data.database.dao.AgentRunDao
 import dev.chungjungsoo.gptmobile.data.database.dao.AgentToolBindingWithConnection
+import dev.chungjungsoo.gptmobile.data.database.dao.ChatRoomV2Dao
 import dev.chungjungsoo.gptmobile.data.database.dao.ToolConnectionDao
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentToolBinding
 import dev.chungjungsoo.gptmobile.data.database.entity.MessageV2
@@ -47,6 +51,7 @@ import dev.chungjungsoo.gptmobile.data.localruntime.LocalRuntimeEvent
 import dev.chungjungsoo.gptmobile.data.localruntime.ScriptedToolInvocation
 import dev.chungjungsoo.gptmobile.data.model.ChatAttachment
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 import dev.chungjungsoo.gptmobile.data.model.GeminiSafetySettings
 import dev.chungjungsoo.gptmobile.data.network.AnthropicAPI
 import dev.chungjungsoo.gptmobile.data.network.GoogleAPI
@@ -112,6 +117,136 @@ class ChatRepositoryImplTest {
         }
 
         assertEquals(ApiState.Loading, firstState)
+    }
+
+    @Test
+    fun `DeepSeek only sends complete recent exchanges and stores the first retained message`() = runBlocking {
+        val api = RecordingOpenAIAPI()
+        val roomBudgets = mutableMapOf<Int, Int?>()
+        val boundaries = mutableMapOf<String, Int>()
+        val repository = createRepository(
+            openAIAPI = api,
+            chatRoomV2Dao = proxy { method, args ->
+                when (method) {
+                    "getDeepSeekContextWindow" -> roomBudgets[args[0] as Int]
+                    "setDeepSeekContextWindow" -> {
+                        roomBudgets[args[0] as Int] = args[1] as Int?
+                        Unit
+                    }
+                    else -> null
+                }
+            },
+            agentRunDao = proxy { method, args ->
+                if (method == "setFirstContextUserMessageId") {
+                    boundaries[args[0] as String] = args[1] as Int
+                    Unit
+                } else {
+                    null
+                }
+            }
+        )
+        val platform = PlatformV2(
+            uid = "deepseek",
+            name = "DeepSeek",
+            compatibleType = ClientType.CUSTOM,
+            apiUrl = "https://api.deepseek.com",
+            model = "deepseek-flash",
+            systemPrompt = "Use short replies."
+        )
+        val chatId = 19
+        val users = listOf(
+            MessageV2(id = 1, chatId = chatId, content = "old question " + "x".repeat(6_000), platformType = null),
+            MessageV2(id = 3, chatId = chatId, content = "unanswered question", platformType = null),
+            MessageV2(id = 4, chatId = chatId, content = "recent question " + "y".repeat(6_000), platformType = null),
+            MessageV2(id = 6, chatId = chatId, content = "current question", platformType = null)
+        )
+        val oldReply = MessageV2(content = "old answer " + "x".repeat(6_000), platformType = platform.uid)
+        val recentReply = MessageV2(content = "recent answer " + "y".repeat(6_000), platformType = platform.uid)
+        val currentReply = MessageV2(content = "previous try", platformType = platform.uid)
+        val assistants = listOf(listOf(oldReply), emptyList(), listOf(recentReply), listOf(currentReply))
+        fun sentMessages(index: Int): List<Pair<String, String>> {
+            val payload = NetworkClient.openAIJson.encodeToJsonElement(ChatCompletionRequest.serializer(), api.requests[index])
+            return payload.jsonObject.getValue("messages").jsonArray.map { message ->
+                val fields = message.jsonObject
+                fields.getValue("role").jsonPrimitive.content to fields.getValue("content").jsonPrimitive.content
+            }
+        }
+
+        assertEquals(1_000_000, repository.getModelContextSettings(platform).detectedContextWindowTokens)
+        repository.saveDeepSeekContextWindow(chatId, 8_200)
+        repository.completeChat(users, assistants, platform, "limited-run").toList()
+
+        val recentMessages = listOf(
+            "user" to users[2].content,
+            "assistant" to recentReply.content,
+            "user" to users.last().content
+        )
+        assertEquals(4_096, api.requests[0].maxTokens)
+        assertEquals(listOf("system" to "Use short replies.") + recentMessages, sentMessages(0))
+        assertEquals(mapOf("limited-run" to users[2].id), boundaries)
+
+        val largeDraft = users.last().copy(content = "z".repeat(13_000))
+        assertEquals(CompactionStatus.INPUT_TOO_LARGE, repository.validateDraftCapacity(platform, largeDraft, 8_200)?.status)
+        val rejected = repository.completeChat(users.dropLast(1) + largeDraft, assistants, platform, "oversized-run").toList()
+        assertEquals(ApiErrorKind.INPUT_TOO_LARGE, rejected.filterIsInstance<ApiState.Error>().single().kind)
+        assertEquals(1, api.requests.size)
+        assertEquals(mapOf("limited-run" to users[2].id), boundaries)
+
+        repository.saveDeepSeekContextWindow(chatId, 13_000)
+        repository.completeChat(users, assistants, platform.copy(model = "deepseek-v4-pro"), "larger-run").toList()
+
+        assertEquals(
+            listOf("system" to "Use short replies.", "user" to users[0].content, "assistant" to oldReply.content) + recentMessages,
+            sentMessages(1)
+        )
+        assertEquals(mapOf("limited-run" to users[2].id, "larger-run" to users[0].id), boundaries)
+    }
+
+    @Test
+    fun `deepseek sends selected model and effort with plain chat history`() = runBlocking {
+        val api = RecordingOpenAIAPI()
+        val repository = createRepository(openAIAPI = api)
+        val flash = PlatformV2(
+            uid = "deepseek",
+            name = "DeepSeek",
+            compatibleType = ClientType.CUSTOM,
+            apiUrl = ModelConstants.DEEPSEEK_API_URL,
+            model = ModelConstants.DEEPSEEK_DEFAULT_MODEL,
+            reasoning = true
+        )
+        val users = listOf(
+            MessageV2(id = 1, chatId = 19, content = "Earlier question", platformType = null),
+            MessageV2(id = 3, chatId = 19, content = "Follow-up", platformType = null)
+        )
+        val reply = MessageV2(
+            id = 2,
+            chatId = 19,
+            content = "Earlier answer",
+            thoughts = "Private reasoning from the earlier turn",
+            platformType = flash.uid
+        )
+        val assistants = listOf(listOf(reply), emptyList())
+        repository.completeChat(users, assistants, flash, "default").toList()
+        val pro = flash.copy(model = ModelConstants.DEEPSEEK_PRO_MODEL)
+        DeepSeekReasoningEffort.entries.forEach { effort ->
+            repository.completeChat(users, assistants, pro, effort.value, effort).toList()
+        }
+
+        api.requests.zip(listOf(DeepSeekReasoningEffort.HIGH) + DeepSeekReasoningEffort.entries).forEachIndexed { index, (request, effort) ->
+            val sent = NetworkClient.openAIJson.encodeToJsonElement(ChatCompletionRequest.serializer(), request).jsonObject
+            assertEquals(if (index == 0) flash.model else pro.model, sent.getValue("model").jsonPrimitive.content)
+            assertEquals(
+                if (effort == DeepSeekReasoningEffort.OFF) "disabled" else "enabled",
+                sent.getValue("thinking").jsonObject.getValue("type").jsonPrimitive.content
+            )
+            assertEquals(effort.wireEffort, sent["reasoning_effort"]?.jsonPrimitive?.content)
+            assertTrue("Unexpected tool definitions in $sent", "tools" !in sent)
+            assertEquals(listOf("user", "assistant", "user"), sent.getValue("messages").jsonArray.map {
+                it.jsonObject.getValue("role").jsonPrimitive.content
+            })
+            assertTrue("Earlier reasoning was replayed", reply.thoughts !in sent.toString())
+        }
+        assertEquals(5, api.requests.size)
     }
 
     @Test
@@ -570,7 +705,7 @@ class ChatRepositoryImplTest {
             ),
             states
         )
-        assertEquals(listOf("current_date", "web_search"), openAIAPI.requests.first().tools!!.map { it.function.name }.sorted())
+        assertEquals(listOf("current_date", "web_search"), openAIAPI.requests.first().tools!!.map { it.function!!.name }.sorted())
         assertEquals("call_exact", openAIAPI.requests.last().messages.takeLast(2).first().toolCalls!!.single().id)
         val event = traceDao.events.single()
         assertEquals("run-web", event.runId)
@@ -770,16 +905,18 @@ class ChatRepositoryImplTest {
         localModelRepository: LocalModelRepository = FakeLocalModelRepository(),
         modelCatalogRepository: ModelCatalogRepository = FakeModelCatalogRepository(),
         contextLimit: Int = 128_000,
-        compactionStore: dev.chungjungsoo.gptmobile.data.context.CompactionStore = dev.chungjungsoo.gptmobile.data.context.InMemoryCompactionStore()
+        compactionStore: dev.chungjungsoo.gptmobile.data.context.CompactionStore = dev.chungjungsoo.gptmobile.data.context.InMemoryCompactionStore(),
+        chatRoomV2Dao: ChatRoomV2Dao = proxy(),
+        agentRunDao: AgentRunDao = proxy()
     ): ChatRepositoryImpl = ChatRepositoryImpl(
         context = ContextWrapper(null),
         chatRoomDao = proxy(),
         messageDao = proxy(),
-        chatRoomV2Dao = proxy(),
+        chatRoomV2Dao = chatRoomV2Dao,
         messageV2Dao = proxy(),
         chatPlatformModelV2Dao = proxy(),
         agentPersistenceDao = proxy(),
-        agentRunDao = proxy(),
+        agentRunDao = agentRunDao,
         settingRepository = proxy(),
         openAIAPI = openAIAPI,
         groqAPI = groqAPI,
@@ -930,9 +1067,9 @@ class ChatRepositoryImplTest {
     )
 
     @Suppress("UNCHECKED_CAST")
-    private inline fun <reified T> proxy(): T {
-        val handler = InvocationHandler { _, method, _ ->
-            when (method.returnType) {
+    private inline fun <reified T> proxy(crossinline onCall: (String, Array<out Any?>) -> Any? = { _, _ -> null }): T {
+        val handler = InvocationHandler { _, method, args ->
+            onCall(method.name, args.orEmpty()) ?: when (method.returnType) {
                 Boolean::class.javaPrimitiveType -> false
                 Int::class.javaPrimitiveType -> 0
                 Long::class.javaPrimitiveType -> 0L

@@ -25,7 +25,7 @@ import dev.chungjungsoo.gptmobile.presentation.ui.chat.ChatScreen
 import dev.chungjungsoo.gptmobile.presentation.ui.home.HomeScreen
 import dev.chungjungsoo.gptmobile.presentation.ui.migrate.MigrateScreen
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.AboutScreen
-import dev.chungjungsoo.gptmobile.presentation.ui.setting.AddPlatformScreen
+import dev.chungjungsoo.gptmobile.presentation.ui.setting.DeepSeekModelSettingsScreen
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.LicenseScreen
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.LocalModelsScreen
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.PlatformSettingScreen
@@ -128,7 +128,14 @@ fun NavGraphBuilder.setupNavigation(
                     navController.popBackStack(Route.SETUP_PLATFORM_LIST, inclusive = false)
                 },
                 onBackAction = { navController.navigateUp() },
-                onNavigateToLocalModels = { navController.navigate(Route.SETUP_LOCAL_MODELS) }
+                onDeepSeekSaved = { platformUid ->
+                    navController.navigate(Route.CHAT_LIST) {
+                        popUpTo(Route.GET_STARTED) { inclusive = true }
+                    }
+                    navController.navigate(newChatRoute(platformUid))
+                },
+                onNavigateToLocalModels = { navController.navigate(Route.SETUP_LOCAL_MODELS) },
+                isInitialSetup = true
             )
         }
         composable(route = Route.SETUP_LOCAL_MODELS) {
@@ -168,16 +175,15 @@ fun NavGraphBuilder.homeScreenNavigation(navController: NavHostController) {
                 )
             },
             navigateToNewChat = {
-                val enabledPlatformString = it.joinToString(",")
-                navController.navigate(
-                    Route.CHAT_ROOM
-                        .replace(oldValue = "{chatRoomId}", newValue = "0")
-                        .replace(oldValue = "{enabledPlatforms}", newValue = enabledPlatformString)
-                )
+                navController.navigate(newChatRoute(it.joinToString(",")))
             }
         )
     }
 }
+
+private fun newChatRoute(enabledPlatforms: String): String = Route.CHAT_ROOM
+    .replace("{chatRoomId}", "0")
+    .replace("{enabledPlatforms}", enabledPlatforms)
 
 fun NavGraphBuilder.chatScreenNavigation(navController: NavHostController) {
     composable(
@@ -214,20 +220,43 @@ fun NavGraphBuilder.settingNavigation(
                         Route.PLATFORM_SETTINGS.replace("{platformUid}", platformUid)
                     )
                 },
+                onNavigateToDeepSeekModelSetting = { platformUid, model ->
+                    navController.navigate(
+                        Route.DEEPSEEK_MODEL_SETTINGS.replace("{platformUid}", platformUid).replace("{model}", model)
+                    )
+                },
                 onNavigateToLocalModels = { navController.navigate(Route.LOCAL_MODELS) },
                 onNavigateToToolConnections = { navController.navigate(Route.TOOL_CONNECTIONS) },
                 onNavigateToAboutPage = { navController.navigate(Route.ABOUT_PAGE) }
             )
         }
         composable(Route.ADD_PLATFORM) {
+            val setupViewModel: SetupViewModelV2 = hiltViewModel(it)
+            SetupPlatformTypeScreen(
+                setupViewModel = setupViewModel,
+                onPlatformTypeSelected = { navController.navigate(Route.SETTINGS_PLATFORM_WIZARD) },
+                onBackAction = { navController.navigateUp() }
+            )
+        }
+        composable(Route.SETTINGS_PLATFORM_WIZARD) {
+            val setupEntry = remember(it) {
+                navController.getBackStackEntry(Route.ADD_PLATFORM)
+            }
             val parentEntry = remember(it) {
                 navController.getBackStackEntry(Route.SETTING_ROUTE)
             }
+            val setupViewModel: SetupViewModelV2 = hiltViewModel(setupEntry)
             val settingViewModel: SettingViewModelV2 = hiltViewModel(parentEntry)
-            AddPlatformScreen(
-                settingViewModel = settingViewModel,
-                onNavigationClick = { navController.navigateUp() },
-                onSave = { navController.navigateUp() },
+            val finishAddingPlatform = {
+                settingViewModel.fetchPlatforms()
+                navController.popBackStack(Route.SETTINGS, inclusive = false)
+                Unit
+            }
+            SetupPlatformWizardScreen(
+                setupViewModel = setupViewModel,
+                onComplete = finishAddingPlatform,
+                onBackAction = { navController.navigateUp() },
+                onDeepSeekSaved = { finishAddingPlatform() },
                 onNavigateToLocalModels = { navController.navigate(Route.LOCAL_MODELS) }
             )
         }
@@ -238,6 +267,24 @@ fun NavGraphBuilder.settingNavigation(
             PlatformSettingScreen(
                 onNavigationClick = { navController.navigateUp() },
                 onNavigateToLocalModels = { navController.navigate(Route.LOCAL_MODELS) }
+            )
+        }
+        composable(
+            Route.DEEPSEEK_MODEL_SETTINGS,
+            arguments = listOf(
+                navArgument("platformUid") { type = NavType.StringType },
+                navArgument("model") { type = NavType.StringType }
+            )
+        ) { entry ->
+            val parentEntry = remember(entry) { navController.getBackStackEntry(Route.SETTING_ROUTE) }
+            val settingViewModel: SettingViewModelV2 = hiltViewModel(parentEntry)
+            val platforms by settingViewModel.platformState.collectAsStateWithLifecycle()
+            val platformUid = entry.arguments?.getString("platformUid")
+            val model = entry.arguments?.getString("model").orEmpty()
+            DeepSeekModelSettingsScreen(
+                model = model,
+                platform = platforms.firstOrNull { it.uid == platformUid },
+                onNavigationClick = { navController.navigateUp() }
             )
         }
         composable(Route.LOCAL_MODELS) {

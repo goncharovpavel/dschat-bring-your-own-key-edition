@@ -11,6 +11,8 @@ data class ProviderContextPolicy(
         private const val INLINE_ATTACHMENT_LIMIT_BYTES = 12L * 1024 * 1024
 
         fun forPlatform(platform: PlatformV2): ProviderContextPolicy = when {
+            ModelConstants.isDeepSeekEndpoint(platform.apiUrl) -> ProviderContextPolicy()
+
             platform.compatibleType == ClientType.OPENAI && ModelConstants.isOfficialOpenAiApiUrl(platform.apiUrl) ->
                 ProviderContextPolicy()
 

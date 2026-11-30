@@ -6,18 +6,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -25,10 +31,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -37,9 +46,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chungjungsoo.gptmobile.R
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
 import dev.chungjungsoo.gptmobile.data.model.DynamicTheme
 import dev.chungjungsoo.gptmobile.data.model.ThemeMode
+import dev.chungjungsoo.gptmobile.presentation.common.ChatDisplayPreferencesViewModel
 import dev.chungjungsoo.gptmobile.presentation.common.LocalDynamicTheme
 import dev.chungjungsoo.gptmobile.presentation.common.LocalThemeMode
 import dev.chungjungsoo.gptmobile.presentation.common.LocalThemeViewModel
@@ -55,18 +66,23 @@ import dev.chungjungsoo.gptmobile.util.pinnedExitUntilCollapsedScrollBehavior
 fun SettingScreen(
     modifier: Modifier = Modifier,
     settingViewModel: SettingViewModelV2 = hiltViewModel(),
+    modelSettingsViewModel: DeepSeekModelSettingsViewModel = hiltViewModel(),
     onNavigationClick: () -> Unit,
     onNavigateToAddPlatform: () -> Unit,
     onNavigateToPlatformSetting: (String) -> Unit,
+    onNavigateToDeepSeekModelSetting: (String, String) -> Unit,
     onNavigateToLocalModels: () -> Unit,
     onNavigateToToolConnections: () -> Unit,
     onNavigateToAboutPage: () -> Unit
 ) {
+    val chatDisplayPreferences: ChatDisplayPreferencesViewModel = hiltViewModel()
+    val expandRepliesByDefault by chatDisplayPreferences.expandRepliesByDefault.collectAsStateWithLifecycle()
     val scrollState = rememberScrollState()
     val scrollBehavior = pinnedExitUntilCollapsedScrollBehavior(
         canScroll = { scrollState.canScrollForward || scrollState.canScrollBackward }
     )
     val platformState by settingViewModel.platformState.collectAsStateWithLifecycle()
+    val modelSettings by modelSettingsViewModel.settings.collectAsStateWithLifecycle()
     val dialogState by settingViewModel.dialogState.collectAsStateWithLifecycle()
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -101,6 +117,19 @@ fun SettingScreen(
         ) {
             SettingsSection(title = stringResource(R.string.appearance)) {
                 ThemeSetting { settingViewModel.openThemeDialog() }
+                InterfaceLanguageSetting()
+            }
+            SettingsSection(title = stringResource(R.string.chat_settings_section)) {
+                ListItem(
+                    modifier = Modifier.toggleable(
+                        value = expandRepliesByDefault,
+                        role = Role.Switch,
+                        onValueChange = chatDisplayPreferences::setExpandRepliesByDefault
+                    ),
+                    headlineContent = { Text(stringResource(R.string.expand_reply_details_by_default)) },
+                    trailingContent = { Switch(checked = expandRepliesByDefault, onCheckedChange = null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                )
             }
             SettingsSection(title = stringResource(R.string.providers)) {
                 SettingItem(
@@ -117,13 +146,6 @@ fun SettingScreen(
                         )
                     }
                 )
-                SettingItem(
-                    title = stringResource(R.string.local_models),
-                    description = stringResource(R.string.local_models_description),
-                    onItemClick = onNavigateToLocalModels,
-                    showTrailingIcon = true,
-                    showLeadingIcon = false
-                )
                 if (platformState.isEmpty()) {
                     Text(
                         text = stringResource(R.string.no_platforms_configured),
@@ -137,17 +159,29 @@ fun SettingScreen(
                             platform = platform,
                             onItemClick = { onNavigateToPlatformSetting(platform.uid) }
                         )
+                        if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+                            listOf(ModelConstants.DEEPSEEK_DEFAULT_MODEL, ModelConstants.DEEPSEEK_PRO_MODEL).forEach { model ->
+                                val label = stringResource(if (model == ModelConstants.DEEPSEEK_DEFAULT_MODEL) R.string.deepseek_model_flash else R.string.deepseek_model_pro)
+                                val enabled = modelSettings.isEnabled(model)
+                                val stateLabel = stringResource(if (enabled) R.string.enabled else R.string.disabled)
+                                SettingItem(
+                                    modifier = Modifier.semantics { stateDescription = stateLabel },
+                                    title = label,
+                                    onItemClick = { onNavigateToDeepSeekModelSetting(platform.uid, model) },
+                                    showTrailingIcon = true,
+                                    showLeadingIcon = true,
+                                    leadingIcon = {
+                                        if (enabled) {
+                                            Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                        } else {
+                                            Spacer(Modifier.size(24.dp))
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
-            }
-            SettingsSection(title = stringResource(R.string.tools)) {
-                SettingItem(
-                    title = stringResource(R.string.web_tools),
-                    description = stringResource(R.string.web_tools_description),
-                    onItemClick = onNavigateToToolConnections,
-                    showTrailingIcon = true,
-                    showLeadingIcon = false
-                )
             }
             SettingsSection(title = stringResource(R.string.settings_app)) {
                 AboutPageItem(onItemClick = onNavigateToAboutPage)
@@ -293,7 +327,11 @@ fun PlatformItem(
 ) {
     SettingItem(
         title = platform.name,
-        description = "${getClientTypeDisplayName(platform.compatibleType)} • ${if (platform.enabled) stringResource(R.string.enabled) else stringResource(R.string.disabled)}",
+        description = if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+            stringResource(if (platform.enabled) R.string.enabled else R.string.disabled)
+        } else {
+            "${getClientTypeDisplayName(platform.compatibleType)} • ${if (platform.enabled) stringResource(R.string.enabled) else stringResource(R.string.disabled)}"
+        },
         onItemClick = onItemClick,
         showTrailingIcon = true,
         showLeadingIcon = false

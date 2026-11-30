@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dev.chungjungsoo.gptmobile.R
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.agent.tool.AgentToolResolver
 import dev.chungjungsoo.gptmobile.data.agent.tool.namespaceMcpToolName
 import dev.chungjungsoo.gptmobile.data.catalog.CatalogEntry
@@ -59,6 +60,7 @@ class PlatformSettingViewModel @Inject constructor(
     private val agentToolResolver: AgentToolResolver,
     private val modelCatalogRepository: ModelCatalogRepository,
     private val localModelRepository: LocalModelRepository,
+    private val deepSeekBalanceController: DeepSeekBalanceController,
     @param:DeviceSocModel private val deviceSocModel: String,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -68,6 +70,7 @@ class PlatformSettingViewModel @Inject constructor(
 
     private val _platformState = MutableStateFlow<PlatformV2?>(null)
     val platformState: StateFlow<PlatformV2?> = _platformState.asStateFlow()
+    val deepSeekBalance = deepSeekBalanceController.state
 
     private val _platformLoadState = MutableStateFlow<PlatformLoadState>(PlatformLoadState.Loading)
     val platformLoadState: StateFlow<PlatformLoadState> = _platformLoadState.asStateFlow()
@@ -109,6 +112,9 @@ class PlatformSettingViewModel @Inject constructor(
     private val _toolBindingState = MutableStateFlow(ToolBindingState())
     val toolBindingState: StateFlow<ToolBindingState> = _toolBindingState.asStateFlow()
     private var mcpDiscoveryJob: Job? = null
+    private var pendingCredentialSaves = 0
+    private var credentialRevision = 0
+    private var preparingBalanceRefresh = false
 
     init {
         loadPlatform()
@@ -128,6 +134,7 @@ class PlatformSettingViewModel @Inject constructor(
             try {
                 val platform = settingRepository.fetchPlatformV2s().firstOrNull { it.uid == platformUid }
                 _platformState.value = platform
+                selectBalanceProfile(platform)
                 _platformLoadState.value = if (platform == null) {
                     PlatformLoadState.NotFound
                 } else {
@@ -137,6 +144,7 @@ class PlatformSettingViewModel @Inject constructor(
                 throw exception
             } catch (throwable: Throwable) {
                 _platformState.value = null
+                deepSeekBalanceController.clearSelection()
                 _platformLoadState.value = PlatformLoadState.Error(
                     throwable.message ?: "Could not load platform"
                 )
@@ -201,9 +209,97 @@ class PlatformSettingViewModel @Inject constructor(
     }
 
     fun updatePlatform(platform: PlatformV2) {
+        val currentIsDeepSeek = _platformState.value?.let { ModelConstants.isDeepSeekEndpoint(it.apiUrl) } == true
+        if (!currentIsDeepSeek && !ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+            viewModelScope.launch {
+                settingRepository.updatePlatformV2(platform)
+                _platformState.update { platform }
+            }
+            return
+        }
+        val keyChanged = _platformState.value?.token != platform.token
+        if (keyChanged) {
+            // Do not send or display the previous account's balance while the new key is being saved.
+            credentialRevision++
+            pendingCredentialSaves++
+            deepSeekBalanceController.clearSelection()
+        }
         viewModelScope.launch {
-            settingRepository.updatePlatformV2(platform)
-            _platformState.update { platform }
+            try {
+                settingRepository.updatePlatformV2(platform)
+                _platformState.update { platform }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (!keyChanged) throw error
+                _userMessage.value = R.string.deepseek_api_key_save_failed
+            } finally {
+                if (keyChanged) pendingCredentialSaves--
+            }
+            if (pendingCredentialSaves == 0) {
+                val revision = credentialRevision
+                try {
+                    // The vault and profile row are saved separately. Re-read the resolved key even
+                    // after an error, rather than assuming the attempted key was persisted.
+                    val saved = savedBalanceProfile()
+                    if (pendingCredentialSaves == 0 && revision == credentialRevision) applySavedBalanceProfile(saved)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    deepSeekBalanceController.clearSelection()
+                }
+            }
+        }
+    }
+
+    private fun selectBalanceProfile(platform: PlatformV2?) {
+        if (platform != null && ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+            deepSeekBalanceController.selectProfile(viewModelScope, platform.uid, platform.token)
+        } else {
+            deepSeekBalanceController.clearSelection()
+        }
+    }
+
+    private suspend fun savedBalanceProfile(): PlatformV2? = settingRepository.fetchPlatformV2s().firstOrNull { it.uid == platformUid }
+
+    private fun applySavedBalanceProfile(saved: PlatformV2?) {
+        _platformState.update { current ->
+            if (current != null && saved != null && current.uid == saved.uid) {
+                current.copy(token = saved.token, secretRef = saved.secretRef)
+            } else {
+                current
+            }
+        }
+        selectBalanceProfile(saved)
+    }
+
+    fun refreshDeepSeekBalance() {
+        if (pendingCredentialSaves > 0 || preparingBalanceRefresh || deepSeekBalance.value.isRefreshing) return
+        val revision = credentialRevision
+        preparingBalanceRefresh = true
+        viewModelScope.launch {
+            try {
+                val saved = savedBalanceProfile()
+                if (revision != credentialRevision || pendingCredentialSaves > 0) return@launch
+                applySavedBalanceProfile(saved)
+                deepSeekBalanceController.refresh(viewModelScope) { uid, token ->
+                    val latest = savedBalanceProfile()
+                    if (revision != credentialRevision || pendingCredentialSaves > 0) {
+                        false
+                    } else if (latest == null || latest.uid != uid || latest.token != token || !ModelConstants.isDeepSeekEndpoint(latest.apiUrl)) {
+                        applySavedBalanceProfile(latest)
+                        false
+                    } else {
+                        true
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (revision == credentialRevision) deepSeekBalanceController.reportRequestFailed()
+            } finally {
+                preparingBalanceRefresh = false
+            }
         }
     }
 
@@ -252,7 +348,9 @@ class PlatformSettingViewModel @Inject constructor(
 
     fun updateApiUrl(url: String) {
         _platformState.value?.let { platform ->
-            updatePlatform(platform.copy(apiUrl = url.trim()))
+            if (!ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+                updatePlatform(platform.copy(apiUrl = url.trim()))
+            }
             closeApiUrlDialog()
         }
     }
@@ -398,6 +496,14 @@ class PlatformSettingViewModel @Inject constructor(
         _platformState.value?.let { platform ->
             viewModelScope.launch {
                 settingRepository.deletePlatformV2(platform)
+                deepSeekBalanceController.clearSelection()
+                try {
+                    deepSeekBalanceController.deleteSavedBalances(platform.uid)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // The profile is already deleted even if its cached balance cannot be removed.
+                }
                 closeDeleteDialog()
                 _isDeleted.update { true }
             }

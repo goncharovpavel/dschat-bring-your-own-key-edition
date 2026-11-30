@@ -25,7 +25,7 @@ data class ChatAttachmentDraft(
     companion object {
         fun fromAttachment(attachment: ChatAttachment): ChatAttachmentDraft = ChatAttachmentDraft(
             sourceFilePath = attachment.localFilePath,
-            preparedFilePath = attachment.preparedFilePath,
+            preparedFilePath = attachment.filePathForDisplay,
             attachment = attachment,
             mimeType = attachment.mimeType,
             status = Status.Ready,

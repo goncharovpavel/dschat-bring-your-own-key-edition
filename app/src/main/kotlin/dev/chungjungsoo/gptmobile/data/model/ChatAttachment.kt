@@ -15,7 +15,7 @@ data class ChatAttachment(
     val wasResized: Boolean = false,
     val providerRefs: List<AttachmentProviderRef> = emptyList()
 ) {
-    val filePathForDisplay: String = preparedFilePath.ifBlank { localFilePath }
+    val filePathForDisplay: String = preparedFilePath.takeIf { it.isNotBlank() && File(it).isFile } ?: localFilePath
     val resolvedDisplayName: String = displayName.ifBlank { File(filePathForDisplay).name }
 
     fun providerRefFor(platformUid: String): AttachmentProviderRef? = providerRefs.firstOrNull { it.platformUid == platformUid }

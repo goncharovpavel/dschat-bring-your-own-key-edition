@@ -1,6 +1,7 @@
 package dev.chungjungsoo.gptmobile.data.agent
 
 import android.content.Context
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.chungjungsoo.gptmobile.R
 import dev.chungjungsoo.gptmobile.data.context.CompactionResult
@@ -11,6 +12,7 @@ import dev.chungjungsoo.gptmobile.data.database.entity.MessageV2
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
 import dev.chungjungsoo.gptmobile.data.database.entity.appendChronologicalText
 import dev.chungjungsoo.gptmobile.data.database.entity.resetActiveRevision
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 import dev.chungjungsoo.gptmobile.data.repository.ChatRepository
 import dev.chungjungsoo.gptmobile.presentation.service.AgentRunForegroundService
 import dev.chungjungsoo.gptmobile.util.ApiStateFlowOutcome
@@ -48,7 +50,9 @@ data class AgentRunRequest(
     val assistantMessage: MessageV2,
     val platform: PlatformV2,
     val userMessages: List<MessageV2>,
-    val assistantMessages: List<List<MessageV2>>
+    val assistantMessages: List<List<MessageV2>>,
+    val deepSeekEffort: DeepSeekReasoningEffort? = null,
+    val webSearchEnabled: Boolean = false
 )
 
 data class ActiveAgentRun(
@@ -82,6 +86,8 @@ class AgentRunCoordinator @Inject constructor(
         persist = { chatRepository.updateAgentMessage(it) }
     )
 
+    private val _searchingRunIds = MutableStateFlow<Set<String>>(emptySet())
+    val searchingRunIds = _searchingRunIds.asStateFlow()
     val activeRuns = _activeRuns.asStateFlow()
     val notices = _notices.asSharedFlow()
 
@@ -94,7 +100,7 @@ class AgentRunCoordinator @Inject constructor(
                 }
                 collectCompactionResult(
                     timeoutMillis = AgentRunLimits().runTimeoutMillis,
-                    timeoutMessage = context.getString(R.string.chat_context_timeout)
+                    timeoutMessage = ContextCompat.getString(context, R.string.chat_context_timeout)
                 ) { chatRepository.compactNow(chatId, platform) }
             }
         }
@@ -258,13 +264,15 @@ class AgentRunCoordinator @Inject constructor(
         try {
             if (!withContext(NonCancellable) { chatRepository.markAgentRunRunning(request.runId, startedAt) }) return
             val outcome = collectGenerationOutcome(
-                timeoutMessage = context.getString(R.string.agent_run_timeout)
+                timeoutMessage = ContextCompat.getString(context, R.string.agent_run_timeout)
             ) {
                 chatRepository.completeChat(
                     request.userMessages,
                     request.assistantMessages,
                     request.platform,
-                    request.runId
+                    request.runId,
+                    request.deepSeekEffort,
+                    request.webSearchEnabled
                 ).collectApiStateUpdates(
                     onUpdate = { content, thoughts, timeline ->
                         assistantMessage = assistantMessage.copy(
@@ -278,18 +286,26 @@ class AgentRunCoordinator @Inject constructor(
                         _notices.tryEmit(AgentRunNotice(request.chatId, request.runId, notice, persistent))
                     },
                     publishIntervalMillis = 0L,
+                    onWebSearchState = { active ->
+                        _searchingRunIds.update { if (active) it + request.runId else it - request.runId }
+                    },
+                    onWebMetadata = { metadata ->
+                        assistantMessage = assistantMessage.copy(webMetadata = metadata)
+                        streamPublisher.publish(request.runId, assistantMessage)
+                    },
                     onCompactionState = { active ->
                         _notices.tryEmit(
                             AgentRunNotice(
                                 request.chatId,
                                 request.runId,
-                                if (active) context.getString(R.string.chat_context_compacting) else "",
+                                if (active) ContextCompat.getString(context, R.string.chat_context_compacting) else "",
                                 key = "compaction"
                             )
                         )
                     }
                 )
             }
+            _searchingRunIds.update { it - request.runId }
             val terminal = outcome.toTerminalUpdate()
             val completedAt = currentEpochSeconds()
             commitStreamTerminal(
@@ -306,6 +322,7 @@ class AgentRunCoordinator @Inject constructor(
                 }
             )
         } catch (error: CancellationException) {
+            _searchingRunIds.update { it - request.runId }
             withContext(NonCancellable) {
                 val completedAt = currentEpochSeconds()
                 val isInterrupted = interruptingRunIds.remove(request.runId)
@@ -325,6 +342,7 @@ class AgentRunCoordinator @Inject constructor(
             }
             throw error
         } catch (error: Throwable) {
+            _searchingRunIds.update { it - request.runId }
             withContext(NonCancellable) {
                 val completedAt = currentEpochSeconds()
                 val message = error.message ?: "Unknown provider error."
@@ -381,7 +399,7 @@ class AgentRunCoordinator @Inject constructor(
             AgentRunNotice(
                 chatId = chatId,
                 runId = runId,
-                message = saveFailureNotice(error, context.getString(R.string.agent_run_save_failed)),
+                message = saveFailureNotice(error, ContextCompat.getString(context, R.string.agent_run_save_failed)),
                 persistent = true
             )
         )

@@ -1,6 +1,7 @@
 package dev.chungjungsoo.gptmobile.presentation.ui.setting
 
 import androidx.lifecycle.SavedStateHandle
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.agent.tool.AgentToolResolver
 import dev.chungjungsoo.gptmobile.data.agent.tool.McpClientManager
 import dev.chungjungsoo.gptmobile.data.agent.tool.McpOAuthClient
@@ -22,7 +23,10 @@ import dev.chungjungsoo.gptmobile.data.localmodel.LocalModelStatus
 import dev.chungjungsoo.gptmobile.data.localruntime.AcceleratorUnavailableReason
 import dev.chungjungsoo.gptmobile.data.localruntime.LocalAccelerators
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.data.network.DeepSeekBalance
+import dev.chungjungsoo.gptmobile.data.network.DeepSeekBalanceClient
 import dev.chungjungsoo.gptmobile.data.network.NetworkClient
+import dev.chungjungsoo.gptmobile.data.repository.DeepSeekBalanceStore
 import dev.chungjungsoo.gptmobile.data.repository.FakeLocalModelRepository
 import dev.chungjungsoo.gptmobile.data.repository.LocalModelRepository
 import dev.chungjungsoo.gptmobile.data.repository.ModelCatalogRepository
@@ -30,15 +34,27 @@ import dev.chungjungsoo.gptmobile.data.repository.SecretMigrationError
 import dev.chungjungsoo.gptmobile.data.repository.SettingRepository
 import dev.chungjungsoo.gptmobile.data.repository.ToolConnectionRepository
 import dev.chungjungsoo.gptmobile.data.security.SecretVault
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,6 +88,132 @@ class PlatformSettingViewModelTest {
 
         assertEquals(PlatformLoadState.Loaded, viewModel.platformLoadState.value)
         assertEquals("profile-1", viewModel.platformState.value?.uid)
+    }
+
+    @Test
+    fun `DeepSeek connection keeps its endpoint when changing a key`() = runTest {
+        val platform = PlatformV2(
+            uid = "profile-1",
+            name = "DeepSeek",
+            compatibleType = ClientType.CUSTOM,
+            apiUrl = ModelConstants.DEEPSEEK_API_URL,
+            token = "initial-fixture-key",
+            model = ModelConstants.DEEPSEEK_DEFAULT_MODEL
+        )
+        val repository = FakeSettingRepository(initialPlatform = platform)
+        val viewModel = testViewModel(FakeToolConnectionDao(), settingRepository = repository)
+
+        viewModel.updateApiUrl("https://fixture.invalid")
+        viewModel.updateApiToken("replacement-fixture-key")
+
+        assertEquals(
+            listOf(platform.copy(token = "replacement-fixture-key")),
+            repository.updatedPlatforms
+        )
+    }
+
+    @Test
+    fun `balance sends only the currently saved profile key after an attempted save fails`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        var calls = 0
+        var sentAuthorization: String? = null
+        val network = balanceTestNetwork { authorization ->
+            calls++
+            sentAuthorization = authorization
+        }
+        val platform = deepSeekPlatform("saved-fixture-key")
+        val settings = FakeSettingRepository(platform)
+        val viewModel = testViewModel(FakeToolConnectionDao(), settingRepository = settings, balanceNetwork = network)
+        try {
+            yield()
+            assertEquals(0, calls)
+            assertNull(viewModel.deepSeekBalance.value.balances)
+            settings.updateFailure = IllegalStateException("fixture save failed")
+            viewModel.updateApiToken("unsaved-fixture-key")
+            viewModel.refreshDeepSeekBalance()
+            withTimeout(5_000) { viewModel.deepSeekBalance.first { it.balances != null && !it.isRefreshing } }
+
+            assertEquals(1, calls)
+            assertEquals("Bearer saved-fixture-key", sentAuthorization)
+            assertEquals("saved-fixture-key", viewModel.platformState.value?.token)
+            assertEquals(listOf(DeepSeekBalance("USD", "1.50")), viewModel.deepSeekBalance.value.balances)
+        } finally {
+            network.withoutRedirects().close()
+        }
+    }
+
+    @Test
+    fun `balance waits for key save and reloads the stored key on explicit refresh`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        var calls = 0
+        var sentAuthorization: String? = null
+        val network = balanceTestNetwork { authorization ->
+            calls++
+            sentAuthorization = authorization
+        }
+        val settings = FakeSettingRepository(deepSeekPlatform("old-fixture-key"))
+        val saveStarted = CompletableDeferred<Unit>()
+        val releaseSave = CompletableDeferred<Unit>()
+        val savedRead = CompletableDeferred<Unit>()
+        settings.beforeUpdate = {
+            saveStarted.complete(Unit)
+            releaseSave.await()
+        }
+        val viewModel = testViewModel(FakeToolConnectionDao(), settingRepository = settings, balanceNetwork = network)
+        try {
+            viewModel.updateApiToken("new-fixture-key")
+            withTimeout(5_000) { saveStarted.await() }
+            viewModel.refreshDeepSeekBalance()
+            yield()
+            assertEquals(0, calls)
+            settings.afterFetch = { savedRead.complete(Unit) }
+            releaseSave.complete(Unit)
+            withTimeout(5_000) { savedRead.await() }
+            yield()
+
+            // Simulate another writer replacing the saved credential without changing this screen's snapshot.
+            settings.replaceStoredPlatform(deepSeekPlatform("externally-saved-key"))
+            viewModel.refreshDeepSeekBalance()
+            withTimeout(5_000) { viewModel.deepSeekBalance.first { it.balances != null && !it.isRefreshing } }
+            assertEquals(1, calls)
+            assertEquals("Bearer externally-saved-key", sentAuthorization)
+        } finally {
+            releaseSave.complete(Unit)
+            network.withoutRedirects().close()
+        }
+    }
+
+    @Test
+    fun `balance ignores a response when another writer replaced the saved key`() = runBlocking {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val oldRequestStarted = CompletableDeferred<Unit>()
+        val releaseOldResponse = CompletableDeferred<Unit>()
+        val sentKeys = mutableListOf<String?>()
+        val network = balanceTestNetwork { authorization ->
+            sentKeys += authorization
+            if (authorization == "Bearer old-fixture-key") {
+                oldRequestStarted.complete(Unit)
+                releaseOldResponse.await()
+            }
+        }
+        val settings = FakeSettingRepository(deepSeekPlatform("old-fixture-key"))
+        val viewModel = testViewModel(FakeToolConnectionDao(), settingRepository = settings, balanceNetwork = network)
+        try {
+            viewModel.refreshDeepSeekBalance()
+            withTimeout(5_000) { oldRequestStarted.await() }
+            settings.replaceStoredPlatform(deepSeekPlatform("new-fixture-key"))
+            releaseOldResponse.complete(Unit)
+            withTimeout(5_000) { viewModel.deepSeekBalance.first { !it.isRefreshing } }
+
+            assertNull(viewModel.deepSeekBalance.value.balances)
+            assertEquals("new-fixture-key", viewModel.platformState.value?.token)
+            viewModel.refreshDeepSeekBalance()
+            withTimeout(5_000) { viewModel.deepSeekBalance.first { it.balances != null && !it.isRefreshing } }
+            assertEquals(listOf("Bearer old-fixture-key", "Bearer new-fixture-key"), sentKeys)
+        } finally {
+            releaseOldResponse.complete(Unit)
+            network.withoutRedirects().close()
+        }
     }
 
     @Test
@@ -561,11 +703,12 @@ class PlatformSettingViewModelTest {
         catalogRepository: ModelCatalogRepository = FakeModelCatalogRepository(),
         localModelRepository: LocalModelRepository = FakeLocalModelRepository(),
         platformUid: String = "profile-1",
-        deviceSocModel: String = ""
+        deviceSocModel: String = "",
+        balanceNetwork: NetworkClient? = null
     ): PlatformSettingViewModel {
         val vault = FakeSecretVault()
         val repository = ToolConnectionRepository(dao, vault)
-        val networkClient = NetworkClient(CIO)
+        val networkClient = balanceNetwork ?: NetworkClient(CIO)
         val manager = McpClientManager(networkClient())
         val resolver = AgentToolResolver(
             repository,
@@ -581,10 +724,32 @@ class PlatformSettingViewModelTest {
             agentToolResolver = resolver,
             modelCatalogRepository = catalogRepository,
             localModelRepository = localModelRepository,
+            deepSeekBalanceController = DeepSeekBalanceController(DeepSeekBalanceClient(networkClient), DeepSeekBalanceStore(vault)),
             deviceSocModel = deviceSocModel,
             savedStateHandle = SavedStateHandle(mapOf("platformUid" to platformUid))
         )
     }
+
+    private fun deepSeekPlatform(token: String): PlatformV2 = PlatformV2(
+        uid = "profile-1",
+        name = "DeepSeek",
+        compatibleType = ClientType.CUSTOM,
+        apiUrl = ModelConstants.DEEPSEEK_API_URL,
+        token = token,
+        model = ModelConstants.DEEPSEEK_DEFAULT_MODEL
+    )
+
+    private fun balanceTestNetwork(inspect: suspend (String?) -> Unit): NetworkClient = NetworkClient(
+        object : HttpClientEngineFactory<MockEngineConfig> {
+            override fun create(block: MockEngineConfig.() -> Unit): HttpClientEngine = MockEngine.create {
+                block()
+                addHandler { request ->
+                    inspect(request.headers[HttpHeaders.Authorization])
+                    respond("""{"balance_infos":[{"currency":"USD","total_balance":"1.50"}]}""", HttpStatusCode.OK)
+                }
+            }
+        }
+    )
 
     private fun testConnection(
         connectionUid: String,
@@ -690,12 +855,19 @@ private class FakeSettingRepository(
 ) : SettingRepository {
     private var platform = initialPlatform
     val updatedPlatforms = mutableListOf<PlatformV2>()
+    var updateFailure: Throwable? = null
+    var beforeUpdate: (suspend (PlatformV2) -> Unit)? = null
+    var afterFetch: (() -> Unit)? = null
+
+    fun replaceStoredPlatform(value: PlatformV2) {
+        platform = value
+    }
 
     override suspend fun fetchPlatforms(): List<Platform> = emptyList()
 
     override suspend fun fetchPlatformV2s(): List<PlatformV2> {
         fetchFailure?.let { throw it }
-        return fetchPlatformsResult.map { if (it.uid == platform.uid) platform else it }
+        return fetchPlatformsResult.map { if (it.uid == platform.uid) platform else it }.also { afterFetch?.invoke() }
     }
 
     override suspend fun fetchThemes(): ThemeSetting = ThemeSetting()
@@ -705,6 +877,8 @@ private class FakeSettingRepository(
     override suspend fun updateThemes(themeSetting: ThemeSetting) = Unit
     override suspend fun addPlatformV2(platform: PlatformV2) = Unit
     override suspend fun updatePlatformV2(platform: PlatformV2) {
+        beforeUpdate?.invoke(platform)
+        updateFailure?.let { throw it }
         this.platform = platform
         updatedPlatforms += platform
     }

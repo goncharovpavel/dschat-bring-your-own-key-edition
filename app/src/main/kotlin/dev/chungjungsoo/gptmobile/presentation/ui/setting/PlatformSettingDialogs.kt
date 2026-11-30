@@ -32,6 +32,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import dev.chungjungsoo.gptmobile.R
@@ -363,8 +364,12 @@ private fun APIUrlDialog(
 }
 
 @Composable
-private fun APIKeyDialog(
+internal fun APIKeyDialog(
     onDismissRequest: () -> Unit,
+    titleResId: Int = R.string.api_key,
+    isRequired: Boolean = false,
+    isSaving: Boolean = false,
+    errorMessage: String? = null,
     onConfirmRequest: (token: String) -> Unit
 ) {
     var token by remember { mutableStateOf("") }
@@ -377,7 +382,7 @@ private fun APIKeyDialog(
         modifier = Modifier
             .widthIn(max = screenWidth - 40.dp)
             .heightIn(max = screenHeight - 80.dp),
-        title = { Text(text = stringResource(R.string.api_key)) },
+        title = { Text(text = stringResource(titleResId)) },
         text = {
             OutlinedTextField(
                 modifier = Modifier.fillMaxWidth(),
@@ -385,12 +390,17 @@ private fun APIKeyDialog(
                 onValueChange = { token = it },
                 label = { Text(stringResource(R.string.api_key)) },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+                enabled = !isSaving,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                isError = errorMessage != null,
+                supportingText = errorMessage?.let { { Text(it) } }
             )
         },
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { if (!isSaving) onDismissRequest() },
         confirmButton = {
             TextButton(
+                enabled = !isSaving && (!isRequired || token.isNotBlank()),
                 onClick = { onConfirmRequest(token) }
             ) {
                 Text(stringResource(R.string.confirm))
@@ -398,6 +408,7 @@ private fun APIKeyDialog(
         },
         dismissButton = {
             TextButton(
+                enabled = !isSaving,
                 onClick = onDismissRequest
             ) {
                 Text(stringResource(R.string.cancel))

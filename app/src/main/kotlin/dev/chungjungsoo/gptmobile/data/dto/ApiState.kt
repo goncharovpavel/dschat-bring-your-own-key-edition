@@ -9,6 +9,8 @@ sealed class ApiState {
     data class ToolCall(val toolSequence: Int) : ApiState()
     data class Notice(val message: String, val persistent: Boolean = false) : ApiState()
     data class Compaction(val active: Boolean) : ApiState()
+    data class WebSearchState(val active: Boolean) : ApiState()
+    data class WebMetadata(val json: String) : ApiState()
     data class Error(
         val message: String,
         val kind: ApiErrorKind = ApiErrorKind.GENERIC,

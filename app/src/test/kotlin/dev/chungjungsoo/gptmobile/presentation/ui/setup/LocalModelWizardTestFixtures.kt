@@ -1,6 +1,7 @@
 package dev.chungjungsoo.gptmobile.presentation.ui.setup
 
 import android.content.Intent
+import android.content.SharedPreferences
 import dev.chungjungsoo.gptmobile.data.catalog.CatalogEntry
 import dev.chungjungsoo.gptmobile.data.database.entity.LocalModel
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
@@ -10,6 +11,8 @@ import dev.chungjungsoo.gptmobile.data.huggingface.HuggingFaceTokenStore
 import dev.chungjungsoo.gptmobile.data.localmodel.GatedDownloadCoordinator
 import dev.chungjungsoo.gptmobile.data.localmodel.LocalModelDownloadProber
 import dev.chungjungsoo.gptmobile.data.localmodel.LocalModelStatus
+import dev.chungjungsoo.gptmobile.data.network.DeepSeekConnectionCheck
+import dev.chungjungsoo.gptmobile.data.repository.DeepSeekModelSettingsStore
 import dev.chungjungsoo.gptmobile.data.repository.FakeLocalModelRepository
 import dev.chungjungsoo.gptmobile.data.repository.FakeModelCatalogRepository
 import dev.chungjungsoo.gptmobile.data.repository.SecretMigrationError
@@ -20,6 +23,7 @@ import dev.chungjungsoo.gptmobile.presentation.ui.localmodel.HuggingFaceSignInRe
 import dev.chungjungsoo.gptmobile.presentation.ui.localmodel.LocalDownloadGuards
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.AddPlatformViewModel
 import dev.chungjungsoo.gptmobile.presentation.ui.setting.LocalModelsViewModel
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
 
 internal fun wizardCatalogEntry(
@@ -142,17 +146,49 @@ internal fun defaultWizardCatalog() = FakeModelCatalogRepository(
     )
 )
 
+internal fun wizardDeepSeekSettingsStore(): DeepSeekModelSettingsStore {
+    val stored = mutableMapOf<String, Boolean>()
+    val preferences = Proxy.newProxyInstance(
+        SharedPreferences::class.java.classLoader,
+        arrayOf(SharedPreferences::class.java)
+    ) { _, method, args ->
+        when (method.name) {
+            "contains" -> args[0] in stored
+            "getBoolean" -> stored[args[0]] ?: args[1]
+            "edit" -> {
+                val pending = mutableMapOf<String, Boolean>()
+                Proxy.newProxyInstance(
+                    SharedPreferences.Editor::class.java.classLoader,
+                    arrayOf(SharedPreferences.Editor::class.java)
+                ) { editor, editMethod, editArgs ->
+                    when (editMethod.name) {
+                        "putBoolean" -> editor.also { pending[editArgs[0] as String] = editArgs[1] as Boolean }
+                        "apply" -> stored.putAll(pending)
+                        else -> error("Unexpected editor call: ${editMethod.name}")
+                    }
+                }
+            }
+            else -> error("Unexpected preferences call: ${method.name}")
+        }
+    } as SharedPreferences
+    return DeepSeekModelSettingsStore(preferences)
+}
+
 internal fun setupViewModel(
     settings: RecordingSettingRepository = RecordingSettingRepository(),
+    connectionCheck: DeepSeekConnectionCheck = DeepSeekConnectionCheck { true },
     localModels: FakeLocalModelRepository = FakeLocalModelRepository(),
     catalog: FakeModelCatalogRepository = defaultWizardCatalog(),
     gatedCoordinator: GatedDownloadCoordinator = wizardGatedCoordinator(),
     tokenStore: HuggingFaceTokenStore = HuggingFaceTokenStore(MapSecretVault()),
     guards: LocalDownloadGuards = FakeLocalDownloadGuards(),
     authClient: HuggingFaceAuthClient = FakeHuggingFaceAuthClient(),
-    deviceSocModel: String = ""
+    deviceSocModel: String = "",
+    deepSeekModelSettingsStore: DeepSeekModelSettingsStore = wizardDeepSeekSettingsStore()
 ) = SetupViewModelV2(
     settingRepository = settings,
+    deepSeekConnectionChecker = connectionCheck,
+    deepSeekModelSettingsStore = deepSeekModelSettingsStore,
     localModelRepository = localModels,
     modelCatalogRepository = catalog,
     gatedDownloadCoordinator = gatedCoordinator,

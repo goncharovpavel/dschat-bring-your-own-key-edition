@@ -3,6 +3,8 @@ package dev.chungjungsoo.gptmobile.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -10,6 +12,7 @@ import android.webkit.MimeTypeMap
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.*
@@ -72,7 +75,7 @@ object FileUtils {
         val mimeType = getMimeType(context, filePath)
         val fileSize = getFileSize(context, filePath)
         if (!validateFileSize(context, filePath, MAX_UPLOAD_SIZE_BYTES)) return null
-        if (!isSupportedUploadMimeType(mimeType) || mimeType == "image/gif" || mimeType == "image/svg+xml") {
+        if (!isSupportedUploadMimeType(mimeType) || mimeType == "image/svg+xml") {
             return AttachmentPreparationResult(
                 preparedFilePath = filePath,
                 mimeType = mimeType,
@@ -80,21 +83,22 @@ object FileUtils {
             )
         }
 
-        val dimensions = getImageDimensions(context, filePath) ?: return AttachmentPreparationResult(
-            preparedFilePath = filePath,
-            mimeType = mimeType,
-            wasResized = false
-        )
+        val imageInfo = getImageInfo(context, filePath) ?: return null
+        val actualMimeType = imageInfo.mimeType ?: mimeType
 
-        if (!shouldResizeImageForUpload(dimensions.first, dimensions.second, fileSize)) {
+        if (actualMimeType == "image/gif") {
+            return AttachmentPreparationResult(filePath, actualMimeType, false)
+        }
+
+        if (!shouldResizeImageForUpload(imageInfo.width, imageInfo.height, fileSize)) {
             return AttachmentPreparationResult(
                 preparedFilePath = filePath,
-                mimeType = mimeType,
+                mimeType = actualMimeType,
                 wasResized = false
             )
         }
 
-        val resizedImagePath = createResizedImageCopy(context, filePath, mimeType) ?: return null
+        val resizedImagePath = createResizedImageCopy(context, filePath, imageInfo, actualMimeType) ?: return null
         return AttachmentPreparationResult(
             preparedFilePath = resizedImagePath.preparedFilePath,
             mimeType = resizedImagePath.mimeType,
@@ -357,25 +361,43 @@ object FileUtils {
 
     fun getImageDimensionsForDisplay(context: Context, uriString: String): Pair<Int, Int>? = getImageDimensions(context, uriString)
 
-    private fun getImageDimensions(context: Context, uriString: String): Pair<Int, Int>? {
+    private data class ImageInfo(val width: Int, val height: Int, val mimeType: String?)
+
+    private fun getImageDimensions(context: Context, uriString: String): Pair<Int, Int>? =
+        getImageInfo(context, uriString)?.let { it.width to it.height }
+
+    private fun getImageInfo(context: Context, uriString: String): ImageInfo? {
         val boundsOptions = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
         }
 
-        getInputStreamFromUri(context, uriString)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, boundsOptions)
-        } ?: return null
+        val stream = getInputStreamFromUri(context, uriString) ?: return null
+        // A bounds-only decode populates the options and returns no bitmap.
+        stream.use { BitmapFactory.decodeStream(it, null, boundsOptions) }
 
         if (boundsOptions.outWidth <= 0 || boundsOptions.outHeight <= 0) return null
-        return boundsOptions.outWidth to boundsOptions.outHeight
+        return ImageInfo(boundsOptions.outWidth, boundsOptions.outHeight, boundsOptions.outMimeType)
     }
 
-    private fun createResizedImageCopy(context: Context, uriString: String, mimeType: String): AttachmentPreparationResult? {
-        val dimensions = getImageDimensions(context, uriString) ?: return null
+    private fun createResizedImageCopy(context: Context, uriString: String, imageInfo: ImageInfo, mimeType: String): AttachmentPreparationResult? {
+        val orientation = if (mimeType == "image/jpeg") {
+            try {
+                getInputStreamFromUri(context, uriString)?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                } ?: ExifInterface.ORIENTATION_NORMAL
+            } catch (e: IOException) {
+                Log.w(TAG, "Failed to read image orientation: $uriString", e)
+                ExifInterface.ORIENTATION_NORMAL
+            }
+        } else {
+            ExifInterface.ORIENTATION_NORMAL
+        }
 
         val (compressFormat, uploadMimeType) = resolveImageCompressFormat(mimeType)
         val decodeOptions = BitmapFactory.Options().apply {
-            inSampleSize = calculateImageInSampleSize(dimensions.first, dimensions.second)
+            // Decode at or above the target size, then scale precisely; rounding
+            // the sample up can discard half the pixels of a typical screenshot.
+            inSampleSize = calculateImageInSampleSize(imageInfo.width, imageInfo.height, MAX_IMAGE_UPLOAD_DIMENSION * 2)
             inPreferredConfig = if (shouldPreserveAlpha(uploadMimeType)) {
                 Bitmap.Config.ARGB_8888
             } else {
@@ -388,24 +410,58 @@ object FileUtils {
         } ?: return null
 
         return try {
-            val sourceFileName = resolveSourceFileName(context, uriString)
-            val sourceFile = File(sourceFileName)
-            val resizedFile = File(
-                context.cacheDir,
-                "${sourceFile.nameWithoutExtension}_upload.${uploadMimeType.substringAfter('/')}"
-            )
-            resizedFile.outputStream().use { outputStream ->
-                val success = bitmap.compress(compressFormat, IMAGE_UPLOAD_QUALITY, outputStream)
-                if (!success) return null
+            val longestEdge = maxOf(bitmap.width, bitmap.height)
+            val scaled = if (longestEdge > MAX_IMAGE_UPLOAD_DIMENSION) {
+                val scale = MAX_IMAGE_UPLOAD_DIMENSION.toFloat() / longestEdge
+                Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).toInt().coerceAtLeast(1), (bitmap.height * scale).toInt().coerceAtLeast(1), true)
+            } else {
+                bitmap
             }
-            AttachmentPreparationResult(
-                preparedFilePath = resizedFile.absolutePath,
-                mimeType = uploadMimeType,
-                wasResized = true
-            )
+            try {
+                val matrix = imageOrientationMatrix(orientation)
+                val oriented = if (matrix == null) scaled else Bitmap.createBitmap(scaled, 0, 0, scaled.width, scaled.height, matrix, true)
+                try {
+                    val sourceFileName = resolveSourceFileName(context, uriString)
+                    val sourceFile = File(sourceFileName)
+                    val attachmentsDir = File(context.filesDir, "attachments").apply { mkdirs() }
+                    val resizedFile = File(
+                        attachmentsDir,
+                        "${sourceFile.nameWithoutExtension}_${UUID.randomUUID()}_upload.${uploadMimeType.substringAfter('/')}"
+                    )
+                    resizedFile.outputStream().use { outputStream ->
+                        val success = oriented.compress(compressFormat, IMAGE_UPLOAD_QUALITY, outputStream)
+                        if (!success) return null
+                    }
+                    AttachmentPreparationResult(
+                        preparedFilePath = resizedFile.absolutePath,
+                        mimeType = uploadMimeType,
+                        wasResized = true
+                    )
+                } finally {
+                    if (oriented !== scaled) oriented.recycle()
+                }
+            } finally {
+                if (scaled !== bitmap) scaled.recycle()
+            }
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private fun imageOrientationMatrix(orientation: Int): Matrix? {
+        // EXIF transforms are expressed in image coordinates. Bitmap.createBitmap
+        // translates the transformed bounds back into the positive quadrant.
+        val values = when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> floatArrayOf(-1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> floatArrayOf(-1f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> floatArrayOf(1f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 1f)
+            ExifInterface.ORIENTATION_TRANSPOSE -> floatArrayOf(0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_90 -> floatArrayOf(0f, -1f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> floatArrayOf(0f, -1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> floatArrayOf(0f, 1f, 0f, -1f, 0f, 0f, 0f, 0f, 1f)
+            else -> return null
+        }
+        return Matrix().apply { setValues(values) }
     }
 
     private fun resolveSourceFileName(context: Context, uriString: String): String {

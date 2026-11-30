@@ -56,7 +56,10 @@ data class MessageV2(
     val createdAt: Long = System.currentTimeMillis() / 1000,
 
     @ColumnInfo(name = "timeline", defaultValue = "'[]'")
-    val timeline: List<AssistantTimelineItem> = emptyList()
+    val timeline: List<AssistantTimelineItem> = emptyList(),
+
+    @ColumnInfo(name = "web_metadata", defaultValue = "''")
+    val webMetadata: String = ""
 )
 
 @Serializable
@@ -65,7 +68,9 @@ data class AssistantRevision(
     val thoughts: String = "",
     val createdAt: Long,
     val runId: String? = null,
-    val timeline: List<AssistantTimelineItem> = emptyList()
+    val timeline: List<AssistantTimelineItem> = emptyList(),
+
+    val webMetadata: String = ""
 )
 
 const val ACTIVE_REVISION_LATEST = -1
@@ -113,6 +118,7 @@ fun MessageV2.snapshotLatestAssistantRevision(timestamp: Long = System.currentTi
         thoughts = thoughts,
         createdAt = timestamp,
         runId = currentRunId,
-        timeline = timeline
+        timeline = timeline,
+        webMetadata = webMetadata
     )
 }

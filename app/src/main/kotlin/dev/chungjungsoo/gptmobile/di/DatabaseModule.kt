@@ -16,6 +16,7 @@ import dev.chungjungsoo.gptmobile.data.database.dao.ChatPlatformModelV2Dao
 import dev.chungjungsoo.gptmobile.data.database.dao.ChatRoomDao
 import dev.chungjungsoo.gptmobile.data.database.dao.ChatRoomV2Dao
 import dev.chungjungsoo.gptmobile.data.database.dao.CompactionDao
+import dev.chungjungsoo.gptmobile.data.database.dao.DeepSeekRequestCostDao
 import dev.chungjungsoo.gptmobile.data.database.dao.LocalModelDao
 import dev.chungjungsoo.gptmobile.data.database.dao.MessageDao
 import dev.chungjungsoo.gptmobile.data.database.dao.MessageV2Dao
@@ -40,6 +41,9 @@ object DatabaseModule {
 
     @Provides
     fun provideLocalModelDao(chatDatabaseV2: ChatDatabaseV2): LocalModelDao = chatDatabaseV2.localModelDao()
+
+    @Provides
+    fun provideDeepSeekRequestCostDao(chatDatabaseV2: ChatDatabaseV2): DeepSeekRequestCostDao = chatDatabaseV2.deepSeekRequestCostDao()
 
     @Provides
     fun provideCompactionDao(chatDatabaseV2: ChatDatabaseV2): CompactionDao = chatDatabaseV2.compactionDao()
@@ -86,6 +90,9 @@ object DatabaseModule {
         ChatDatabaseV2Migrations.MIGRATION_7_8,
         ChatDatabaseV2Migrations.MIGRATION_8_9,
         ChatDatabaseV2Migrations.MIGRATION_9_10,
-        ChatDatabaseV2Migrations.MIGRATION_10_11
+        ChatDatabaseV2Migrations.MIGRATION_10_11,
+        ChatDatabaseV2Migrations.MIGRATION_11_12,
+        ChatDatabaseV2Migrations.MIGRATION_12_13,
+        ChatDatabaseV2Migrations.MIGRATION_13_14
     ).addCallback(ChatDatabaseV2Migrations.AGENT_TOOL_BINDING_CALLBACK).build()
 }

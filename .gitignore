@@ -32,3 +32,14 @@ app/build/**
 .idea/copilot.data.migration.agent.xml
 .idea/copilot.data.migration.edit.xml
 .idea/copilot.data.migration.ask2agent.xml
+
+# Local plans and agent notes
+/PLAN.md
+/PLAN_*.md
+/task_plan.md
+/findings.md
+/progress.md
+/.serena/memories/
+/docs/research/codex-context-compaction.md
+/docs/superpowers/plans/
+/docs/superpowers/specs/

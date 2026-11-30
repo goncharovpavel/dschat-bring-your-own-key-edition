@@ -3,6 +3,7 @@ package dev.chungjungsoo.gptmobile.presentation.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -402,6 +403,35 @@ internal val AppShapes = Shapes(
     large = RoundedCornerShape(28.dp)
 )
 
+private fun ColorScheme.withBrandAccents(brand: ColorScheme): ColorScheme = copy(
+    primary = brand.primary,
+    onPrimary = brand.onPrimary,
+    primaryContainer = brand.primaryContainer,
+    onPrimaryContainer = brand.onPrimaryContainer,
+    inversePrimary = brand.inversePrimary,
+    secondary = brand.secondary,
+    onSecondary = brand.onSecondary,
+    secondaryContainer = brand.secondaryContainer,
+    onSecondaryContainer = brand.onSecondaryContainer,
+    tertiary = brand.tertiary,
+    onTertiary = brand.onTertiary,
+    tertiaryContainer = brand.tertiaryContainer,
+    onTertiaryContainer = brand.onTertiaryContainer,
+    surfaceTint = brand.primary,
+    primaryFixed = primaryContainerLight,
+    primaryFixedDim = primaryDark,
+    onPrimaryFixed = onPrimaryContainerLight,
+    onPrimaryFixedVariant = primaryContainerDark,
+    secondaryFixed = secondaryContainerLight,
+    secondaryFixedDim = secondaryDark,
+    onSecondaryFixed = onSecondaryContainerLight,
+    onSecondaryFixedVariant = secondaryContainerDark,
+    tertiaryFixed = tertiaryContainerLight,
+    tertiaryFixedDim = tertiaryDark,
+    onTertiaryFixed = onTertiaryContainerLight,
+    onTertiaryFixedVariant = tertiaryContainerDark
+)
+
 @Composable
 fun GPTMobileTheme(
     dynamicTheme: DynamicTheme = DynamicTheme.OFF,
@@ -415,16 +445,17 @@ fun GPTMobileTheme(
         ThemeMode.LIGHT -> false
     }
 
-    val colorScheme = when {
+    val brandScheme = if (useDarkTheme) darkScheme else lightScheme
+    val baseScheme = when {
         useDynamicColor -> {
             val context = LocalContext.current
             if (useDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
-        useDarkTheme -> darkScheme
-
-        else -> lightScheme
+        else -> brandScheme
     }
+    // Dynamic backgrounds follow the device, while selected controls keep the app's blue accents.
+    val colorScheme = baseScheme.withBrandAccents(brandScheme)
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {

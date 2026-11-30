@@ -3,6 +3,7 @@ package dev.chungjungsoo.gptmobile.data.network
 import com.sun.net.httpserver.HttpServer
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ChatCompletionRequest
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ResponsesRequest
+import dev.chungjungsoo.gptmobile.data.dto.openai.response.ChatCompletionChunk
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.ResponseErrorEvent
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.UnknownEvent
 import io.ktor.client.engine.HttpClientEngine
@@ -12,6 +13,9 @@ import io.ktor.client.engine.cio.CIO
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.take
@@ -82,6 +86,75 @@ class OpenAIAPIImplTest {
         val events = api.streamChatCompletion(ChatCompletionRequest("model", emptyList()), 5, config).toList()
 
         assertEquals(listOf("chat_1"), events.map { it.id })
+    }
+
+    @Test
+    fun `Chat Completions preserve split UTF-8 with source metadata and usage`() {
+        val firstEventSeen = CountDownLatch(1)
+        val serverDone = CountDownLatch(1)
+        val serverFailure = AtomicReference<Throwable?>()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            try {
+                exchange.requestBody.use { it.readBytes() }
+                exchange.responseHeaders.set("Content-Type", "text/event-stream")
+                exchange.sendResponseHeaders(200, 0)
+                exchange.responseBody.use { output ->
+                    fun write(text: String) = output.write(text.toByteArray(Charsets.UTF_8))
+                    write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Начало: \"}}]}\r\n\r\n")
+                    output.flush()
+                    check(firstEventSeen.await(5, TimeUnit.SECONDS)) { "The client did not read the first event" }
+
+                    val answer = "Привет 🌍".toByteArray(Charsets.UTF_8)
+                    val emojiOffset = "Привет ".toByteArray(Charsets.UTF_8).size
+                    write("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"")
+                    output.write(answer, 0, 1) // First byte of П.
+                    output.flush()
+                    Thread.sleep(300)
+                    output.write(answer, 1, emojiOffset) // Finish П; stop after the first emoji byte.
+                    output.flush()
+                    Thread.sleep(300)
+                    output.write(answer, emojiOffset + 1, answer.size - emojiOffset - 1)
+                    write("\"}}]}\n\n")
+                    write(
+                        """data: {"choices":[{"index":0,"delta":{"server_tool_calls":[{"index":0,"calls":[{"id":"search-1","type":"deepseek_web_search","sources":[{"url":"https://example.com","title":"Источник"}]}]}],"annotations":[{"type":"url_citation","url_citation":{"url":"https://example.com"}}]},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"prompt_cache_hit_tokens":700,"prompt_cache_miss_tokens":300,"completion_tokens":200}}""" + "\r\n\r\n"
+                    )
+                    write("data: [DONE]\r\n\r\ndata: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ignored\"}}]}\r\n\r\n")
+                }
+            } catch (error: Throwable) {
+                serverFailure.set(error)
+            } finally {
+                serverDone.countDown()
+            }
+        }
+        server.start()
+        val network = NetworkClient(CIO)
+        try {
+            runBlocking(Dispatchers.IO) {
+                val api = OpenAIAPIImpl(network)
+                val config = ProviderRequestConfig("http://127.0.0.1:${server.address.port}/", null)
+                val events = mutableListOf<ChatCompletionChunk>()
+                api.streamChatCompletion(ChatCompletionRequest("model", emptyList()), 5, config).collect { event ->
+                    events += event
+                    firstEventSeen.countDown()
+                    if (events.size == 3) check(serverDone.await(5, TimeUnit.SECONDS)) { "The streaming fixture did not finish" }
+                }
+
+                assertEquals(3, events.size)
+                assertEquals(listOf("Начало: ", "Привет 🌍"), events.mapNotNull { it.choices?.singleOrNull()?.delta?.content })
+                val metadata = checkNotNull(events[2].choices?.single()?.delta)
+                assertTrue(metadata.serverToolCalls.toString().contains("Источник"))
+                assertTrue(metadata.annotations.toString().contains("https://example.com"))
+                assertEquals(1000, events[2].usage?.promptTokens)
+                assertEquals(200, events[2].usage?.completionTokens)
+                check(serverDone.await(5, TimeUnit.SECONDS)) { "The streaming fixture did not finish" }
+                serverFailure.get()?.let { throw AssertionError("Streaming fixture failed", it) }
+            }
+        } finally {
+            firstEventSeen.countDown()
+            network().close()
+            server.stop(0)
+        }
     }
 
     @Test

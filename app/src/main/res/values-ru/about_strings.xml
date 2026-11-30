@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="about_version">Версия</string>
+    <string name="about_version_copy">%1$s · Нажмите, чтобы скопировать</string>
+    <string name="about_version_unavailable">Нет данных</string>
+    <string name="about_source_code">Исходный код</string>
+    <string name="about_original_project">На основе GPT Mobile</string>
+    <string name="about_feedback">Обратная связь</string>
+    <string name="about_feedback_description">Написать разработчику</string>
+    <string name="about_app_license">Лицензия приложения</string>
+    <string name="about_third_party_licenses">Лицензии сторонних библиотек</string>
+</resources>

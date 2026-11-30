@@ -2,6 +2,7 @@ package dev.chungjungsoo.gptmobile.data
 
 import dev.chungjungsoo.gptmobile.data.model.ApiType
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import java.net.URI
 
 object ModelConstants {
     // LinkedHashSet should be used to guarantee item order
@@ -10,6 +11,8 @@ object ModelConstants {
     const val GOOGLE_DEFAULT_MODEL = "gemini-3.7-flash"
     const val GROQ_DEFAULT_MODEL = "openai/gpt-oss-120b"
     const val OLLAMA_DEFAULT_MODEL = "gpt-oss"
+    const val DEEPSEEK_DEFAULT_MODEL = "deepseek-flash"
+    const val DEEPSEEK_PRO_MODEL = "deepseek-v4-pro"
 
     // OpenRouter has no unsuffixed alias; only the explicit tier slugs are served.
     const val OPENROUTER_DEFAULT_MODEL = "openai/gpt-5.6-sol"
@@ -21,8 +24,18 @@ object ModelConstants {
     val ollamaModels = linkedSetOf(OLLAMA_DEFAULT_MODEL)
 
     const val OPENAI_API_URL = "https://api.openai.com/v1/"
+    const val DEEPSEEK_API_URL = "https://api.deepseek.com"
 
     fun isOfficialOpenAiApiUrl(apiUrl: String): Boolean = apiUrl.trimEnd('/') == OPENAI_API_URL.trimEnd('/')
+
+    fun isDeepSeekEndpoint(apiUrl: String): Boolean {
+        val url = runCatching { URI(apiUrl.trim()) }.getOrNull() ?: return false
+        return url.scheme.equals("https", ignoreCase = true) &&
+            url.host.equals("api.deepseek.com", ignoreCase = true) &&
+            url.port in listOf(-1, 443) &&
+            url.userInfo == null
+    }
+
     const val ANTHROPIC_API_URL = "https://api.anthropic.com/v1/"
     const val GOOGLE_API_URL = "https://generativelanguage.googleapis.com/"
     const val GROQ_API_URL = "https://api.groq.com/openai/v1/"

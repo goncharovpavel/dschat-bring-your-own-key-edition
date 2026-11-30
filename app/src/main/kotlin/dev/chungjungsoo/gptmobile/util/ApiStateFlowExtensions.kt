@@ -66,7 +66,9 @@ internal suspend fun Flow<ApiState>.collectApiStateUpdates(
     onNotice: (String, Boolean) -> Unit = { _, _ -> },
     nanoTimeProvider: () -> Long = System::nanoTime,
     publishIntervalMillis: Long = STREAM_PUBLISH_INTERVAL_MILLIS,
-    onCompactionState: (Boolean) -> Unit = {}
+    onCompactionState: (Boolean) -> Unit = {},
+    onWebSearchState: (Boolean) -> Unit = {},
+    onWebMetadata: suspend (String) -> Unit = {}
 ): ApiStateFlowOutcome {
     val buffer = StreamingMessageBuffer(nanoTimeProvider, publishIntervalMillis)
     var isCompletedSuccessfully = false
@@ -75,6 +77,8 @@ internal suspend fun Flow<ApiState>.collectApiStateUpdates(
     try {
         collect { chunk ->
             when (chunk) {
+                is ApiState.WebSearchState -> onWebSearchState(chunk.active)
+                is ApiState.WebMetadata -> onWebMetadata(chunk.json)
                 is ApiState.Compaction -> onCompactionState(chunk.active)
 
                 is ApiState.Thinking -> {

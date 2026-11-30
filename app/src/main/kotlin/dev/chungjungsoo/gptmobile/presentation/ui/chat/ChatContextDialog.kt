@@ -39,6 +39,7 @@ internal fun ChatContextDialog(
     supportsResumableReplies: Boolean,
     canCompact: Boolean,
     maxContextWindowTokens: Int? = null,
+    minContextWindowTokens: Int? = null,
     onConfirm: (contextWindowTokens: Int?, resumableReplies: Boolean, compactNow: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -49,8 +50,9 @@ internal fun ChatContextDialog(
     val parsedTokens = tokenInput.trim().toIntOrNull()?.takeIf { it > 0 }
     val isAutomatic = tokenInput.isBlank() && detectedContextWindowTokens != null
     val exceedsEngine = parsedTokens != null && maxContextWindowTokens != null && parsedTokens > maxContextWindowTokens
-    val isValid = (parsedTokens != null || isAutomatic) && !exceedsEngine
-    val hasInputError = (tokenInput.isNotBlank() && parsedTokens == null) || exceedsEngine
+    val belowMinimum = parsedTokens != null && minContextWindowTokens != null && parsedTokens < minContextWindowTokens
+    val isValid = (parsedTokens != null || isAutomatic) && !exceedsEngine && !belowMinimum
+    val hasInputError = (tokenInput.isNotBlank() && parsedTokens == null) || exceedsEngine || belowMinimum
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -66,16 +68,13 @@ internal fun ChatContextDialog(
                     placeholder = { detectedContextWindowTokens?.let { Text(it.toString()) } },
                     supportingText = {
                         Text(
-                            if (exceedsEngine) {
-                                stringResource(R.string.chat_context_local_max, maxContextWindowTokens)
-                            } else {
-                                stringResource(
-                                    when {
-                                        hasInputError -> R.string.chat_context_window_invalid
-                                        detectedContextWindowTokens == null -> R.string.chat_context_window_unknown
-                                        else -> R.string.chat_context_window_detected
-                                    }
-                                )
+                            when {
+                                minContextWindowTokens != null && maxContextWindowTokens != null ->
+                                    stringResource(R.string.deepseek_context_range, minContextWindowTokens, maxContextWindowTokens)
+                                exceedsEngine -> stringResource(R.string.chat_context_local_max, maxContextWindowTokens)
+                                hasInputError -> stringResource(R.string.chat_context_window_invalid)
+                                detectedContextWindowTokens == null -> stringResource(R.string.chat_context_window_unknown)
+                                else -> stringResource(R.string.chat_context_window_detected)
                             }
                         )
                     },

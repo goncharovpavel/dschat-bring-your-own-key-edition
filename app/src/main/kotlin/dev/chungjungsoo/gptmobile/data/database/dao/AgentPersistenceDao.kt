@@ -121,8 +121,10 @@ interface AgentPersistenceDao {
         val chatRoom = if (request.chatRoom.id == 0) {
             request.chatRoom.copy(id = insertChatRoom(request.chatRoom).toInt())
         } else {
-            updateChatRoom(request.chatRoom)
-            request.chatRoom
+            // A turn can have captured its chat before the user changed the search preference.
+            // Preserve the value in the database while this transaction saves the other fields.
+            val currentSearch = getChatRoom(request.chatRoom.id)?.webSearchEnabled ?: request.chatRoom.webSearchEnabled
+            request.chatRoom.copy(webSearchEnabled = currentSearch).also { updateChatRoom(it) }
         }
         val userMessage = request.userMessage.copy(chatId = chatRoom.id).let { message ->
             if (message.id == 0) {
@@ -151,6 +153,7 @@ interface AgentPersistenceDao {
                 profileUid = draft.profileUid,
                 providerSnapshot = draft.providerSnapshot,
                 modelSnapshot = draft.modelSnapshot,
+                webSearchEnabled = draft.webSearchEnabled,
                 createdAt = draft.createdAt
             ).also { insertRun(it) }
         }
@@ -169,7 +172,8 @@ interface AgentPersistenceDao {
         chatPlatformModels: Map<String, String>
     ) {
         require(chatRoom.id > 0)
-        updateChatRoom(chatRoom)
+        val currentSearch = getChatRoom(chatRoom.id)?.webSearchEnabled ?: chatRoom.webSearchEnabled
+        updateChatRoom(chatRoom.copy(webSearchEnabled = currentSearch))
 
         val incomingIds = messages.asSequence().map(MessageV2::id).filter { it > 0 }.toSet()
         val removedMessages = getMessages(chatRoom.id).filter { it.id !in incomingIds }
@@ -200,6 +204,7 @@ interface AgentPersistenceDao {
             content = "",
             thoughts = "",
             timeline = emptyList(),
+            webMetadata = "",
             attachments = emptyList(),
             revisions = previousRevision
                 ?.let { listOf(it) + request.assistantMessage.revisions }
@@ -218,6 +223,7 @@ interface AgentPersistenceDao {
             profileUid = request.run.profileUid,
             providerSnapshot = request.run.providerSnapshot,
             modelSnapshot = request.run.modelSnapshot,
+            webSearchEnabled = request.run.webSearchEnabled,
             createdAt = request.run.createdAt
         )
         insertRun(run)
@@ -304,7 +310,8 @@ interface AgentPersistenceDao {
                     runId = runIdMap.getValue(source.runId),
                     chatId = duplicate.id,
                     userMessageId = messageIdMap.getValue(source.userMessageId),
-                    assistantMessageId = messageIdMap.getValue(source.assistantMessageId)
+                    assistantMessageId = messageIdMap.getValue(source.assistantMessageId),
+                    firstContextUserMessageId = source.firstContextUserMessageId?.let(messageIdMap::get)
                 )
             )
         }

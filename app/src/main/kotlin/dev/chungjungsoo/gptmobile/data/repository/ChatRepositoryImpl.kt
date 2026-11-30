@@ -29,6 +29,7 @@ import dev.chungjungsoo.gptmobile.data.context.CompactionStatus
 import dev.chungjungsoo.gptmobile.data.context.CompactionStore
 import dev.chungjungsoo.gptmobile.data.context.ContextBuilder
 import dev.chungjungsoo.gptmobile.data.context.ConversationTurn
+import dev.chungjungsoo.gptmobile.data.context.DeepSeekContext
 import dev.chungjungsoo.gptmobile.data.context.ModelCapacityResolver
 import dev.chungjungsoo.gptmobile.data.context.ModelContextSettings
 import dev.chungjungsoo.gptmobile.data.context.OpenAINativeCompactor
@@ -65,6 +66,7 @@ import dev.chungjungsoo.gptmobile.data.dto.ApiState
 import dev.chungjungsoo.gptmobile.data.localruntime.LocalRuntime
 import dev.chungjungsoo.gptmobile.data.model.ApiType
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 import dev.chungjungsoo.gptmobile.data.network.AnthropicAPI
 import dev.chungjungsoo.gptmobile.data.network.GoogleAPI
 import dev.chungjungsoo.gptmobile.data.network.GroqAPI
@@ -174,26 +176,42 @@ class ChatRepositoryImpl @Inject constructor(
         userMessages: List<MessageV2>,
         assistantMessages: List<List<MessageV2>>,
         platform: PlatformV2,
-        runId: String
+        runId: String,
+        deepSeekEffort: DeepSeekReasoningEffort?,
+        webSearchEnabled: Boolean
     ): Flow<ApiState> = flow {
         emit(ApiState.Loading)
         try {
-            val resolvedTools = agentToolResolver.resolve(platform.uid)
+            val isDeepSeek = ModelConstants.isDeepSeekEndpoint(platform.apiUrl)
+            val resolvedTools = if (isDeepSeek) emptyList() else agentToolResolver.resolve(platform.uid)
             val chatId = userMessages.firstOrNull()?.chatId ?: 0
-            val toolEvidence = loadToolEvidence(assistantMessages, platform)
+            val deepSeekModelLimit = DeepSeekContext.modelLimit(platform)
+            val toolEvidence = if (isDeepSeek) emptyList() else loadToolEvidence(assistantMessages, platform)
             val toolDefinitionTokens = estimateAssignedToolDefinitionTokens(resolvedTools)
             val outputReserve = outputReserveTokens(platform, resolvedTools.isNotEmpty())
-            val outcome = compactionCoordinator.prepare(
-                chatId = chatId,
-                userMessages = userMessages,
-                assistantMessages = assistantMessages,
-                platform = platform,
-                toolEvidence = toolEvidence,
-                toolDefinitionTokens = toolDefinitionTokens,
-                toolDefinitionNames = resolvedTools.map { it.tool.definition.name },
-                outputReserve = outputReserve,
-                onCompactionState = { active -> emit(ApiState.Compaction(active)) }
-            )
+            val outcome = if (deepSeekModelLimit != null) {
+                val override = chatRoomV2Dao.getDeepSeekContextWindow(chatId)
+                val prepared = DeepSeekContext.prepare(
+                    turns = contextBuilder.build(userMessages, assistantMessages, platform),
+                    instructions = platform.systemPrompt,
+                    limit = override?.coerceIn(1, deepSeekModelLimit) ?: deepSeekModelLimit,
+                    outputReserve = outputReserve,
+                    toolDefinitionTokens = toolDefinitionTokens
+                )
+                prepared?.let { CompactionOutcome.Ready(it) } ?: deepSeekInputTooLarge()
+            } else {
+                compactionCoordinator.prepare(
+                    chatId = chatId,
+                    userMessages = userMessages,
+                    assistantMessages = assistantMessages,
+                    platform = platform,
+                    toolEvidence = toolEvidence,
+                    toolDefinitionTokens = toolDefinitionTokens,
+                    toolDefinitionNames = resolvedTools.map { it.tool.definition.name },
+                    outputReserve = outputReserve,
+                    onCompactionState = { active -> emit(ApiState.Compaction(active)) }
+                )
+            }
             val prepared = when (outcome) {
                 is CompactionOutcome.NeedsCapacity -> {
                     emit(
@@ -233,8 +251,16 @@ class ChatRepositoryImpl @Inject constructor(
                 platform,
                 resolvedTools.map { it.tool },
                 prepared,
-                onUnconfirmedCancellation
+                onUnconfirmedCancellation,
+                requestRunId = runId,
+                deepSeekEffort = deepSeekEffort,
+                    webSearchEnabled = webSearchEnabled
             )
+            if (deepSeekModelLimit != null) {
+                prepared.turns.firstOrNull()?.userMessage?.id?.takeIf { it > 0 }?.let { messageId ->
+                    agentRunDao.setFirstContextUserMessageId(runId, messageId)
+                }
+            }
             val runnerTools = if (session.handlesToolsInternally) {
                 emptyList()
             } else {
@@ -275,6 +301,15 @@ class ChatRepositoryImpl @Inject constructor(
                         lastRequestEstimate = nextEstimate
                         exchanges
                     } else {
+                        if (deepSeekModelLimit != null) {
+                            throw ContextPreparationException(
+                                contextString(
+                                    R.string.deepseek_tool_context_overflow,
+                                    "Tool results exceed the context budget. Increase the budget and retry."
+                                ),
+                                ApiErrorKind.INPUT_TOO_LARGE
+                            )
+                        }
                         val progressMessages = assistantMessages.toMutableList()
                         while (progressMessages.size < userMessages.size) progressMessages += emptyList<MessageV2>()
                         if (progressMessages.isNotEmpty()) {
@@ -312,7 +347,10 @@ class ChatRepositoryImpl @Inject constructor(
                                     platform,
                                     resolvedTools.map { it.tool },
                                     activePrepared,
-                                    onUnconfirmedCancellation
+                                    onUnconfirmedCancellation,
+                                    requestRunId = runId,
+                                    deepSeekEffort = deepSeekEffort,
+                    webSearchEnabled = webSearchEnabled
                                 )
                                 didCompactDuringRun = true
                                 usageAdjustment = 0
@@ -336,6 +374,8 @@ class ChatRepositoryImpl @Inject constructor(
             runner.run(mutableSession, runnerTools).collect { runEvent ->
                 when (runEvent) {
                     is AgentRunEvent.Provider -> when (val providerEvent = runEvent.event) {
+                        is ProviderEvent.WebSearchState -> emit(ApiState.WebSearchState(providerEvent.active))
+                        is ProviderEvent.WebMetadata -> emit(ApiState.WebMetadata(providerEvent.json))
                         is ProviderEvent.ThinkingDelta -> emit(ApiState.Thinking(providerEvent.text))
 
                         is ProviderEvent.TextDelta -> {
@@ -349,6 +389,10 @@ class ChatRepositoryImpl @Inject constructor(
                         }
 
                         is ProviderEvent.Failed -> emit(ApiState.Error(providerEvent.message))
+
+                        ProviderEvent.WebSearchFailed -> emit(
+                            ApiState.Notice(contextString(R.string.web_search_failed, "Web search could not complete."), persistent = true)
+                        )
 
                         is ProviderEvent.Notice -> emit(ApiState.Notice(providerEvent.message, providerEvent.persistent))
 
@@ -370,7 +414,7 @@ class ChatRepositoryImpl @Inject constructor(
                 }
             }
             val usage = latestUsage
-            if (runCompleted && !didCompactDuringRun && usage != null && userMessages.isNotEmpty()) {
+            if (deepSeekModelLimit == null && runCompleted && !didCompactDuringRun && usage != null && userMessages.isNotEmpty()) {
                 val completedMessages = assistantMessages.toMutableList()
                 while (completedMessages.size < userMessages.size) completedMessages += emptyList<MessageV2>()
                 completedMessages[completedMessages.lastIndex] = listOf(
@@ -584,7 +628,7 @@ class ChatRepositoryImpl @Inject constructor(
     override fun generateDefaultChatTitle(messages: List<MessageV2>): String? = messages.sortedBy { it.createdAt }.firstOrNull { it.platformType == null }?.content?.replace('\n', ' ')?.take(50)
 
     override suspend fun updateChatTitle(chatRoom: ChatRoomV2, title: String) {
-        chatRoomV2Dao.editChatRoom(chatRoom.copy(title = title.replace('\n', ' ').take(50)))
+        chatRoomV2Dao.updateTitle(chatRoom.id, title.replace('\n', ' ').take(50))
     }
 
     override suspend fun saveChat(chatRoom: ChatRoomV2, messages: List<MessageV2>, chatPlatformModels: Map<String, String>): ChatRoomV2 {
@@ -633,6 +677,18 @@ class ChatRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getModelContextSettings(platform: PlatformV2): ModelContextSettings {
+        DeepSeekContext.modelLimit(platform)?.let { limit ->
+            return ModelContextSettings(
+                platformUid = platform.uid,
+                model = platform.model,
+                endpoint = platform.apiUrl,
+                overrideContextWindowTokens = null,
+                detectedContextWindowTokens = limit,
+                resumableReplies = false,
+                supportsResumableReplies = false,
+                canCompact = false
+            )
+        }
         val resolution = capacityResolver.resolve(platform)
         val detected = when (resolution) {
             is dev.chungjungsoo.gptmobile.data.context.ModelCapacityResolution.Known ->
@@ -665,6 +721,14 @@ class ChatRepositoryImpl @Inject constructor(
         }
     }
 
+    override suspend fun saveDeepSeekContextWindow(chatId: Int, tokens: Int?) {
+        chatRoomV2Dao.setDeepSeekContextWindow(chatId, tokens)
+    }
+
+    override suspend fun saveDeepSeekReasoningEffort(chatId: Int, effort: DeepSeekReasoningEffort) {
+        chatRoomV2Dao.setDeepSeekReasoningEffort(chatId, effort.value)
+    }
+
     override suspend fun compactNow(chatId: Int, platform: PlatformV2): CompactionResult {
         val grouped = groupPersistedConversation(messageV2Dao.loadMessages(chatId))
         val resolvedTools = agentToolResolver.resolve(platform.uid)
@@ -682,11 +746,29 @@ class ChatRepositoryImpl @Inject constructor(
         return outcome.toResult()
     }
 
-    override suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2): CompactionResult? {
-        val resolvedTools = agentToolResolver.resolve(platform.uid)
+    override suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2, contextWindowTokens: Int?): CompactionResult? {
+        val resolvedTools = if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) emptyList() else agentToolResolver.resolve(platform.uid)
         val toolDefinitionTokens = estimateAssignedToolDefinitionTokens(resolvedTools)
-        return compactionCoordinator.validateDraft(platform, message, toolDefinitionTokens, outputReserveTokens(platform, resolvedTools.isNotEmpty()))?.toResult()
+        val outputReserve = outputReserveTokens(platform, resolvedTools.isNotEmpty())
+        DeepSeekContext.modelLimit(platform)?.let { modelLimit ->
+            val prepared = DeepSeekContext.prepare(
+                turns = listOf(ConversationTurn(userMessage = message, assistantMessage = null, isCurrentTurn = true)),
+                instructions = platform.systemPrompt,
+                limit = contextWindowTokens?.coerceIn(1, modelLimit) ?: modelLimit,
+                outputReserve = outputReserve,
+                toolDefinitionTokens = toolDefinitionTokens
+            )
+            return if (prepared == null) deepSeekInputTooLarge().toResult() else null
+        }
+        return compactionCoordinator.validateDraft(platform, message, toolDefinitionTokens, outputReserve)?.toResult()
     }
+
+    private fun deepSeekInputTooLarge() = CompactionOutcome.InputTooLarge(
+        contextString(
+            R.string.deepseek_context_input_too_large,
+            "This message exceeds the context budget. Increase the budget or shorten the message."
+        )
+    )
 
     private suspend fun generateSamePlatformText(platform: PlatformV2, systemPrompt: String, turns: List<ConversationTurn>): String {
         val session = openPreparedSession(turns, platform.copy(systemPrompt = systemPrompt, resumableReplies = false), emptyList())
@@ -730,10 +812,16 @@ class ChatRepositoryImpl @Inject constructor(
         platform: PlatformV2,
         tools: List<dev.chungjungsoo.gptmobile.data.agent.AgentTool>,
         prepared: PreparedContext? = null,
-        onUnconfirmedRemoteCancellation: (suspend (String) -> Unit)? = null
+        onUnconfirmedRemoteCancellation: (suspend (String) -> Unit)? = null,
+        requestRunId: String? = null,
+        deepSeekEffort: DeepSeekReasoningEffort? = null,
+        webSearchEnabled: Boolean = false
     ): AgentProviderSession {
         val preparedTurns = ensureProviderReferencesForTurns(turns, platform)
         validateInlineBudgetIfNeeded(preparedTurns, platform)
+        if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+            return openAICompatibleAdapter.openSession(preparedTurns, platform, requestRunId, deepSeekEffort, webSearchEnabled)
+        }
         return when (platform.compatibleType) {
             ClientType.OPENAI -> if (preparedTurns.useCompatibleVision(platform)) {
                 openAICompatibleAdapter.openSession(preparedTurns, platform)

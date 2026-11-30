@@ -18,6 +18,7 @@ import dev.chungjungsoo.gptmobile.data.database.entity.ToolEvent
 import dev.chungjungsoo.gptmobile.data.dto.ApiState
 import dev.chungjungsoo.gptmobile.data.dto.Platform
 import dev.chungjungsoo.gptmobile.data.dto.ThemeSetting
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 import dev.chungjungsoo.gptmobile.data.repository.ChatRepository
 import dev.chungjungsoo.gptmobile.data.repository.SecretMigrationError
 import dev.chungjungsoo.gptmobile.data.repository.SettingRepository
@@ -147,8 +148,10 @@ private class QueueChatRepository(
     override suspend fun getModelContextSettings(platform: PlatformV2): ModelContextSettings = error("unused")
     override suspend fun saveModelContextSettings(platform: PlatformV2, contextWindowTokens: Int?, resumableReplies: Boolean) = error("unused")
     override suspend fun compactNow(chatId: Int, platform: PlatformV2): CompactionResult = error("unused")
-    override suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2): CompactionResult? = error("unused")
-    override suspend fun completeChat(userMessages: List<MessageV2>, assistantMessages: List<List<MessageV2>>, platform: PlatformV2, runId: String): Flow<ApiState> = error("unused")
+    override suspend fun saveDeepSeekContextWindow(chatId: Int, tokens: Int?) = error("unused")
+    override suspend fun saveDeepSeekReasoningEffort(chatId: Int, effort: DeepSeekReasoningEffort) = Unit
+    override suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2, contextWindowTokens: Int?): CompactionResult? = error("unused")
+    override suspend fun completeChat(userMessages: List<MessageV2>, assistantMessages: List<List<MessageV2>>, platform: PlatformV2, runId: String, deepSeekEffort: DeepSeekReasoningEffort?, webSearchEnabled: Boolean): Flow<ApiState> = error("unused")
     override fun observeMessagesV2(chatId: Int): Flow<List<MessageV2>> = error("unused")
     override fun observeAgentRuns(chatId: Int): Flow<List<AgentRun>> = error("unused")
     override fun observeToolEvents(chatId: Int): Flow<List<ToolEvent>> = error("unused")

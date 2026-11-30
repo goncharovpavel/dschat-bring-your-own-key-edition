@@ -71,7 +71,25 @@ data class AgentRun(
     val completedAt: Long? = null,
 
     @ColumnInfo(name = "terminal_error")
-    val terminalError: String? = null
+    val terminalError: String? = null,
+
+    @ColumnInfo(name = "first_context_user_message_id")
+    val firstContextUserMessageId: Int? = null,
+
+    @ColumnInfo(name = "request_endpoint")
+    val requestEndpoint: String? = null,
+
+    @ColumnInfo(name = "requested_model")
+    val requestedModel: String? = null,
+
+    @ColumnInfo(name = "response_model")
+    val responseModel: String? = null,
+
+    @ColumnInfo(name = "requested_effort")
+    val requestedEffort: String? = null,
+
+    @ColumnInfo(name = "web_search_enabled", defaultValue = "0")
+    val webSearchEnabled: Boolean = false
 )
 
 data class AgentRunDraft(
@@ -79,6 +97,7 @@ data class AgentRunDraft(
     val profileUid: String,
     val providerSnapshot: String,
     val modelSnapshot: String,
+    val webSearchEnabled: Boolean = false,
     val createdAt: Long = System.currentTimeMillis() / 1000
 )
 
@@ -118,4 +137,8 @@ object AgentRunStatus {
 
 object AgentRunTerminalError {
     const val SERVICE_STOPPED = "SERVICE_STOPPED"
+    const val DEEPSEEK_API_KEY_REJECTED = "DeepSeek rejected the API key."
+    const val DEEPSEEK_OUTPUT_LIMIT = "The response reached its output limit."
+    const val DEEPSEEK_CONTENT_FILTER = "The response was blocked by the provider."
+    const val DEEPSEEK_STREAM_INTERRUPTED = "The DeepSeek response stream ended before completion."
 }

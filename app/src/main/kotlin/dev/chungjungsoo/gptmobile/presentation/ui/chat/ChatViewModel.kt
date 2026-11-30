@@ -7,16 +7,25 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.core.content.ContextCompat
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dev.chungjungsoo.gptmobile.R
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.agent.AgentRunCoordinator
 import dev.chungjungsoo.gptmobile.data.agent.AgentRunRequest
 import dev.chungjungsoo.gptmobile.data.agent.LiveAgentResponseSnapshot
+import dev.chungjungsoo.gptmobile.data.billing.DeepSeekCacheSummary
+import dev.chungjungsoo.gptmobile.data.billing.DeepSeekCostSummary
+import dev.chungjungsoo.gptmobile.data.billing.cacheSummary
+import dev.chungjungsoo.gptmobile.data.billing.costSummary
 import dev.chungjungsoo.gptmobile.data.catalog.CatalogEntry
 import dev.chungjungsoo.gptmobile.data.context.CompactionStatus
+import dev.chungjungsoo.gptmobile.data.context.DeepSeekContext
 import dev.chungjungsoo.gptmobile.data.context.ModelContextSettings
 import dev.chungjungsoo.gptmobile.data.context.groupPersistedConversation
+import dev.chungjungsoo.gptmobile.data.context.outputReserveTokens
+import dev.chungjungsoo.gptmobile.data.database.dao.DeepSeekRequestCostDao
 import dev.chungjungsoo.gptmobile.data.database.entity.ACTIVE_REVISION_LATEST
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRun
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunDraft
@@ -40,12 +49,16 @@ import dev.chungjungsoo.gptmobile.data.database.entity.resetActiveRevision
 import dev.chungjungsoo.gptmobile.data.database.entity.selectRevision
 import dev.chungjungsoo.gptmobile.data.database.entity.snapshotLatestAssistantRevision
 import dev.chungjungsoo.gptmobile.data.localmodel.LocalModelStatus
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 import dev.chungjungsoo.gptmobile.data.repository.AttachmentUploadCoordinator
 import dev.chungjungsoo.gptmobile.data.repository.ChatRepository
+import dev.chungjungsoo.gptmobile.data.repository.DeepSeekModelSettings
+import dev.chungjungsoo.gptmobile.data.repository.DeepSeekModelSettingsStore
 import dev.chungjungsoo.gptmobile.data.repository.LocalModelRepository
 import dev.chungjungsoo.gptmobile.data.repository.ModelCatalogRepository
 import dev.chungjungsoo.gptmobile.data.repository.SettingRepository
 import dev.chungjungsoo.gptmobile.data.repository.ToolConnectionRepository
+import dev.chungjungsoo.gptmobile.data.repository.WebSearchPreferenceStore
 import dev.chungjungsoo.gptmobile.presentation.StartupRecoveryGate
 import dev.chungjungsoo.gptmobile.presentation.ui.setup.DownloadedLocalModelOption
 import dev.chungjungsoo.gptmobile.util.AttachmentPayloadCache
@@ -57,6 +70,7 @@ import dev.chungjungsoo.gptmobile.util.requiresLocalNetworkAccess
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -84,7 +98,10 @@ class ChatViewModel @Inject constructor(
     private val agentRunCoordinator: AgentRunCoordinator,
     private val toolConnectionRepository: ToolConnectionRepository,
     private val localModelRepository: LocalModelRepository,
-    private val modelCatalogRepository: ModelCatalogRepository
+    private val modelCatalogRepository: ModelCatalogRepository,
+    private val deepSeekModelSettingsStore: DeepSeekModelSettingsStore,
+    private val webSearchPreferenceStore: WebSearchPreferenceStore,
+    deepSeekRequestCostDao: DeepSeekRequestCostDao
 ) : ViewModel() {
     sealed class LoadingState {
         data object Idle : LoadingState()
@@ -119,6 +136,44 @@ class ChatViewModel @Inject constructor(
     private val _chatRoom = MutableStateFlow(ChatRoomV2(id = -1, title = "", enabledPlatform = enabledPlatformsInChat))
     val chatRoom = _chatRoom.asStateFlow()
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val deepSeekChatAttempts = chatRoom
+        .map { it.id }
+        .distinctUntilChanged()
+        .flatMapLatest { id ->
+            if (id > 0) deepSeekRequestCostDao.observeChat(id) else flowOf(emptyList())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val deepSeekChatCost = deepSeekChatAttempts
+        .map { it.costSummary() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeepSeekCostSummary())
+
+    val deepSeekChatCache = deepSeekChatAttempts
+        .map { it.cacheSummary() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeepSeekCacheSummary())
+
+    val deepSeekRunCosts = deepSeekChatAttempts
+        .map { attempts ->
+            attempts.filter { it.runId != null }.groupBy { checkNotNull(it.runId) }.mapValues { it.value.costSummary() }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val deepSeekRunCaches = deepSeekChatAttempts
+        .map { attempts ->
+            attempts.filter { it.runId != null }.groupBy { checkNotNull(it.runId) }.mapValues { it.value.cacheSummary() }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    val deepSeekDeviceCost = deepSeekRequestCostDao.observeDeviceTotal()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), DeepSeekCostSummary())
+
+    data class DeepSeekApiKeyRepair(
+        val platformUid: String,
+        val isSaving: Boolean = false,
+        val saveFailed: Boolean = false
+    )
+
+    private val _deepSeekApiKeyRepair = MutableStateFlow<DeepSeekApiKeyRepair?>(null)
+    val deepSeekApiKeyRepair = _deepSeekApiKeyRepair.asStateFlow()
+
     private val _isChatTitleDialogOpen = MutableStateFlow(false)
     val isChatTitleDialogOpen = _isChatTitleDialogOpen.asStateFlow()
 
@@ -142,6 +197,29 @@ class ChatViewModel @Inject constructor(
 
     private val _chatPlatformModels = MutableStateFlow<Map<String, String>>(emptyMap())
     val chatPlatformModels = _chatPlatformModels.asStateFlow()
+    val deepSeekModelSettings = deepSeekModelSettingsStore.settings
+
+    fun toggleWebSearch() {
+        if (_chatRoom.value.id < 0) return
+        val settings = deepSeekModelSettings.value
+        if (selectedDeepSeekPlatforms().none { settings.webSearch(it.model) }) return
+        val enabled = !_chatRoom.value.webSearchEnabled
+        _chatRoom.update { it.copy(webSearchEnabled = enabled) }
+        _chatRoom.value.id.takeIf { it > 0 }?.let { chatId ->
+            val write = webSearchPreferenceStore.save(chatId, enabled)
+            viewModelScope.launch { awaitWebSearchSave(write) }
+        }
+    }
+
+    private suspend fun awaitWebSearchSave(write: Deferred<Unit>) {
+        try {
+            write.await()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.chat_request_settings_save_failed)
+        }
+    }
 
     private val _catalogEntries = MutableStateFlow<List<CatalogEntry>>(emptyList())
     val catalogEntries = _catalogEntries.asStateFlow()
@@ -193,7 +271,9 @@ class ChatViewModel @Inject constructor(
     val toolEventsByRun = _toolEventsByRun.asStateFlow()
 
     private val _agentRunsById = MutableStateFlow<Map<String, AgentRun>>(emptyMap())
+    private var loadedAgentRunsChatId: Int? = null
     val agentRunsById = _agentRunsById.asStateFlow()
+    val searchingRunIds = agentRunCoordinator.searchingRunIds
 
     // Each chat states for assistant chat messages
     // Index of the currently shown message's platform - default is 0 (first platform)
@@ -212,10 +292,20 @@ class ChatViewModel @Inject constructor(
     private val _isLoaded = MutableStateFlow(false)
     val isLoaded = _isLoaded.asStateFlow()
 
-    private var pendingQuestionText: String? = null
+    private data class RequestSettings(
+        val platforms: List<IndexedValue<PlatformV2>>,
+        val deepSeekEffort: DeepSeekReasoningEffort?,
+        val webSearchEnabled: Boolean,
+        val deepSeekAttachmentsEnabled: Boolean,
+        val deepSeekModelSettings: DeepSeekModelSettings
+    )
+
+    private data class PendingQuestion(val text: String, val settings: RequestSettings)
+
+    private var pendingQuestion: PendingQuestion? = null
 
     init {
-        fetchChatRoom()
+        if (chatRoomId != 0) fetchSavedChatRoom()
         viewModelScope.launch { fetchMessages() }
         fetchEnabledPlatformsInApp()
         observePersistedMessages()
@@ -250,15 +340,34 @@ class ChatViewModel @Inject constructor(
             return
         }
 
+        val selectedPlatforms = resolveSelectedPlatforms(enabledPlatformsInChat, _platformsInApp.value)
+            .map { resolvePlatformModel(it.value) }
+        val deepSeekPro = selectedPlatforms.any { ModelConstants.isDeepSeekEndpoint(it.apiUrl) && it.model != ModelConstants.DEEPSEEK_DEFAULT_MODEL }
+        if (deepSeekPro && _selectedAttachments.value.isNotEmpty()) {
+            _attachmentNotice.update { ContextCompat.getString(context, R.string.deepseek_images_require_flash) }
+            return
+        }
+        if (_selectedAttachments.value.isNotEmpty() && selectedPlatforms.any {
+                ModelConstants.isDeepSeekEndpoint(it.apiUrl) && !deepSeekModelSettings.value.attachments(it.model)
+            }
+        ) {
+            _attachmentNotice.update { ContextCompat.getString(context, R.string.deepseek_model_attachments_disabled) }
+            return
+        }
+        if (deepSeekPro && _groupedMessages.value.userMessages.any { it.attachments.isNotEmpty() }) {
+            _attachmentNotice.update { ContextCompat.getString(context, R.string.deepseek_pro_omits_images) }
+        }
+
+        val requestSettings = snapshotRequestSettings()
         if (hasPreparingAttachments) {
-            pendingQuestionText = questionText
+            pendingQuestion = PendingQuestion(questionText, requestSettings)
             question.clearText()
             _loadingStates.update { List(enabledPlatformsInChat.size) { LoadingState.Loading } }
             trySendPendingQuestionIfReady()
             return
         }
 
-        sendQuestion(questionText, _selectedAttachments.value)
+        sendQuestion(questionText, _selectedAttachments.value, requestSettings)
     }
 
     fun cancelActiveRuns() {
@@ -307,11 +416,11 @@ class ChatViewModel @Inject constructor(
         contextOperationJob = viewModelScope.launch {
             _isContextBusy.value = true
             try {
-                _chatContextState.value = ChatContextState(platform, chatRepository.getModelContextSettings(platform))
+                _chatContextState.value = loadChatContextState(platform)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                _attachmentNotice.value = error.message ?: context.getString(R.string.chat_context_load_failed)
+                _attachmentNotice.value = error.message ?: ContextCompat.getString(context, R.string.chat_context_load_failed)
             } finally {
                 _isContextBusy.value = false
                 contextOperationJob = null
@@ -324,25 +433,49 @@ class ChatViewModel @Inject constructor(
         sendAfterContextSetup = false
     }
 
+    private suspend fun loadChatContextState(platform: PlatformV2): ChatContextState {
+        val settings = chatRepository.getModelContextSettings(platform)
+        return ChatContextState(
+            platform,
+            if (DeepSeekContext.modelLimit(platform) != null) {
+                settings.copy(overrideContextWindowTokens = _chatRoom.value.deepSeekContextWindowTokens)
+            } else {
+                settings
+            }
+        )
+    }
+
     fun saveChatContextSettings(contextWindowTokens: Int?, resumableReplies: Boolean, compactNow: Boolean) {
         val current = _chatContextState.value ?: return
         if (_isContextBusy.value || (contextWindowTokens != null && contextWindowTokens <= 0)) return
+        val deepSeekModelLimit = DeepSeekContext.modelLimit(current.platform)
+        if (deepSeekModelLimit != null && contextWindowTokens != null &&
+            contextWindowTokens !in (outputReserveTokens(current.platform) + 1)..deepSeekModelLimit
+        ) {
+            return
+        }
         contextOperationJob = viewModelScope.launch {
             _isContextBusy.value = true
             var shouldSend = false
             try {
-                chatRepository.saveModelContextSettings(current.platform, contextWindowTokens, resumableReplies)
-                _platformsInApp.update { platforms ->
-                    platforms.map { if (it.uid == current.platform.uid) it.copy(resumableReplies = resumableReplies) else it }
-                }
-                _enabledPlatformsInApp.update { platforms ->
-                    platforms.map { if (it.uid == current.platform.uid) it.copy(resumableReplies = resumableReplies) else it }
+                if (deepSeekModelLimit != null) {
+                    val chatId = _chatRoom.value.id
+                    if (chatId > 0) chatRepository.saveDeepSeekContextWindow(chatId, contextWindowTokens)
+                    _chatRoom.update { it.copy(deepSeekContextWindowTokens = contextWindowTokens) }
+                } else {
+                    chatRepository.saveModelContextSettings(current.platform, contextWindowTokens, resumableReplies)
+                    _platformsInApp.update { platforms ->
+                        platforms.map { if (it.uid == current.platform.uid) it.copy(resumableReplies = resumableReplies) else it }
+                    }
+                    _enabledPlatformsInApp.update { platforms ->
+                        platforms.map { if (it.uid == current.platform.uid) it.copy(resumableReplies = resumableReplies) else it }
+                    }
                 }
                 _chatContextState.value = null
                 shouldSend = sendAfterContextSetup
                 sendAfterContextSetup = false
-                if (compactNow && _chatRoom.value.id > 0) {
-                    _attachmentNotice.value = context.getString(R.string.chat_context_compacting)
+                if (compactNow && deepSeekModelLimit == null && _chatRoom.value.id > 0) {
+                    _attachmentNotice.value = ContextCompat.getString(context, R.string.chat_context_compacting)
                     val result = agentRunCoordinator.compactContext(_chatRoom.value.id, current.platform).await()
                     _attachmentNotice.value = result.message
                 }
@@ -350,7 +483,7 @@ class ChatViewModel @Inject constructor(
                 throw error
             } catch (error: Exception) {
                 shouldSend = false
-                _attachmentNotice.value = error.message ?: context.getString(R.string.chat_context_save_failed)
+                _attachmentNotice.value = error.message ?: ContextCompat.getString(context, R.string.chat_context_save_failed)
             } finally {
                 _isContextBusy.value = false
                 contextOperationJob = null
@@ -395,13 +528,87 @@ class ChatViewModel @Inject constructor(
     fun updateChatPlatformModels(models: Map<String, String>) {
         val sanitizedModels = models
             .filterKeys { it in enabledPlatformsInChat }
-            .mapValues { (_, model) -> model.trim() }
+            .mapValues { (uid, model) ->
+                val trimmed = model.trim()
+                val platform = _platformsInApp.value.firstOrNull { it.uid == uid }
+                if (platform != null && ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
+                    deepSeekModelSettings.value.resolvedModel(trimmed)
+                } else {
+                    trimmed
+                }
+            }
 
         _chatPlatformModels.update { it + sanitizedModels }
 
         if (_chatRoom.value.id > 0) {
             viewModelScope.launch {
-                chatRepository.saveChatPlatformModels(_chatRoom.value.id, _chatPlatformModels.value)
+                saveChatModels(_chatRoom.value.id, _chatPlatformModels.value)
+            }
+        }
+    }
+
+    private suspend fun saveChatModels(chatId: Int, models: Map<String, String>) {
+        try {
+            chatRepository.saveChatPlatformModels(chatId, models)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.chat_request_settings_save_failed)
+        }
+    }
+
+    fun updateDeepSeekRequestSettings(platformUid: String, model: String, effort: DeepSeekReasoningEffort) {
+        if (!deepSeekModelSettings.value.isEnabled(model)) return
+        if (platformUid !in enabledPlatformsInChat ||
+            _platformsInApp.value.none { it.uid == platformUid && ModelConstants.isDeepSeekEndpoint(it.apiUrl) }
+        ) {
+            return
+        }
+        updateChatPlatformModels(mapOf(platformUid to model))
+        if (deepSeekModelSettings.value.reasoningOverride(model) == false) return
+        _chatRoom.update { it.copy(deepSeekReasoningEffort = effort.value) }
+        val chatId = _chatRoom.value.id
+        if (chatId > 0) {
+            viewModelScope.launch { saveDeepSeekEffort(chatId, effort) }
+        }
+    }
+
+    private suspend fun saveDeepSeekEffort(chatId: Int, effort: DeepSeekReasoningEffort) {
+        try {
+            chatRepository.saveDeepSeekReasoningEffort(chatId, effort)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.chat_request_settings_save_failed)
+        }
+    }
+
+    fun openDeepSeekApiKeyRepair(platformUid: String) {
+        _deepSeekApiKeyRepair.value = DeepSeekApiKeyRepair(platformUid)
+    }
+
+    fun closeDeepSeekApiKeyRepair() {
+        if (_deepSeekApiKeyRepair.value?.isSaving != true) _deepSeekApiKeyRepair.value = null
+    }
+
+    fun replaceDeepSeekApiKey(token: String) {
+        val repair = _deepSeekApiKeyRepair.value ?: return
+        val profile = _platformsInApp.value.firstOrNull { it.uid == repair.platformUid } ?: return
+        if (repair.isSaving || token.isBlank()) return
+        _deepSeekApiKeyRepair.value = repair.copy(isSaving = true, saveFailed = false)
+        viewModelScope.launch {
+            try {
+                val current = checkNotNull(settingRepository.getPlatformV2ById(profile.id))
+                check(ModelConstants.isDeepSeekEndpoint(current.apiUrl))
+                val updated = current.copy(token = token.trim())
+                settingRepository.updatePlatformV2(updated)
+                _platformsInApp.update { platforms -> platforms.map { if (it.uid == updated.uid) updated else it } }
+                _enabledPlatformsInApp.update { platforms -> platforms.map { if (it.uid == updated.uid) updated else it } }
+                _deepSeekApiKeyRepair.value = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _deepSeekApiKeyRepair.value = repair.copy(saveFailed = true)
             }
         }
     }
@@ -411,11 +618,40 @@ class ChatViewModel @Inject constructor(
         if (platformIndex >= enabledPlatformsInChat.size || platformIndex < 0) return
         val platform = _platformsInApp.value.firstOrNull { it.uid == enabledPlatformsInChat[platformIndex] } ?: return
         val platformWithChatModel = resolvePlatformModel(platform)
+        val deepSeekEffort = effectiveDeepSeekEffort(
+            platformWithChatModel,
+            DeepSeekReasoningEffort.fromValue(_chatRoom.value.deepSeekReasoningEffort),
+            deepSeekModelSettings.value
+        )
         val currentAssistantMessage = _groupedMessages.value.assistantMessages
             .getOrNull(turnIndex)
             ?.getOrNull(platformIndex)
             ?: return
         val userMessage = _groupedMessages.value.userMessages.getOrNull(turnIndex) ?: return
+        if (userMessage.content.isBlank() && userMessage.attachments.isNotEmpty() &&
+            ModelConstants.isDeepSeekEndpoint(platformWithChatModel.apiUrl) &&
+            !deepSeekModelSettings.value.attachments(platformWithChatModel.model)
+        ) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.deepseek_retry_needs_text)
+            return
+        }
+        val previousRunId = currentAssistantMessage.effectiveRunId()
+        val previousRun = previousRunId?.let(_agentRunsById.value::get)
+        if (previousRunId != null && previousRun == null && loadedAgentRunsChatId != userMessage.chatId) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.web_search_retry_loading)
+            return
+        }
+        val webSearchEnabled = if (ModelConstants.isDeepSeekEndpoint(platformWithChatModel.apiUrl)) {
+            deepSeekModelSettings.value.webSearchForRequest(platformWithChatModel, _chatRoom.value.webSearchEnabled)
+        } else {
+            previousRun?.webSearchEnabled ?: false
+        }
+        if (webSearchEnabled && (!ModelConstants.isDeepSeekEndpoint(platformWithChatModel.apiUrl) ||
+                platformWithChatModel.model != ModelConstants.DEEPSEEK_DEFAULT_MODEL)
+        ) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.web_search_retry_requires_flash)
+            return
+        }
         val runId = UUID.randomUUID().toString()
         _loadingStates.update { it.toMutableList().apply { this[platformIndex] = LoadingState.Loading } }
 
@@ -431,7 +667,8 @@ class ChatViewModel @Inject constructor(
                                 profileUid = platformWithChatModel.uid,
                                 providerSnapshot = platformWithChatModel.compatibleType.name,
                                 modelSnapshot = platformWithChatModel.model,
-                                createdAt = currentTimeStamp
+                                createdAt = currentTimeStamp,
+                                webSearchEnabled = webSearchEnabled
                             )
                         )
                     )
@@ -441,6 +678,7 @@ class ChatViewModel @Inject constructor(
                         updateAssistantSlot(groupedMessages, turnIndex, platformIndex) { persisted.assistantMessage }
                     }
                     val contextMessages = groupedMessagesThroughTurn(_groupedMessages.value, turnIndex)
+                        .forDeepSeekAttachments(platformWithChatModel, deepSeekModelSettings.value.flashAttachments)
                     agentRunCoordinator.start(
                         listOf(
                             AgentRunRequest(
@@ -449,7 +687,9 @@ class ChatViewModel @Inject constructor(
                                 assistantMessage = persisted.assistantMessage,
                                 platform = platformWithChatModel,
                                 userMessages = contextMessages.userMessages,
-                                assistantMessages = contextMessages.assistantMessages
+                                assistantMessages = contextMessages.assistantMessages,
+                                deepSeekEffort = deepSeekEffort,
+                                webSearchEnabled = webSearchEnabled
                             )
                         )
                     )
@@ -484,6 +724,10 @@ class ChatViewModel @Inject constructor(
     }
 
     fun addSelectedFile(filePath: String) {
+        if (selectedDeepSeekPlatforms().any { !deepSeekModelSettings.value.attachments(it.model) }) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.deepseek_model_attachments_disabled)
+            return
+        }
         addDraftFile(
             currentAttachments = { _selectedAttachments.value },
             updateAttachments = { attachments -> _selectedAttachments.update { attachments } },
@@ -502,6 +746,10 @@ class ChatViewModel @Inject constructor(
     }
 
     fun addMessageEditFile(filePath: String) {
+        if (selectedDeepSeekPlatforms().any { !deepSeekModelSettings.value.attachments(it.model) }) {
+            _attachmentNotice.value = ContextCompat.getString(context, R.string.deepseek_model_attachments_disabled)
+            return
+        }
         addDraftFile(
             currentAttachments = { _messageEditSession.value?.attachments.orEmpty() },
             updateAttachments = ::updateMessageEditAttachments,
@@ -541,13 +789,22 @@ class ChatViewModel @Inject constructor(
             _attachmentNotice.update { "Wait for attachments to finish processing before saving." }
             return false
         }
-
         val userMessages = _groupedMessages.value.userMessages
         val assistantMessages = _groupedMessages.value.assistantMessages
 
         // Find the index of the message being edited
         val messageIndex = userMessages.indexOfFirst { it.id == editedMessage.id }
         if (messageIndex == -1) return false
+        if (selectedDeepSeekPlatforms().any { !deepSeekModelSettings.value.attachments(it.model) }) {
+            if (attachments.mapNotNull { it.attachment }.any { it !in userMessages[messageIndex].attachments }) {
+                _attachmentNotice.value = ContextCompat.getString(context, R.string.deepseek_model_attachments_disabled)
+                return false
+            }
+            if (editedMessage.content.isBlank() && attachments.isNotEmpty()) {
+                _attachmentNotice.value = ContextCompat.getString(context, R.string.deepseek_retry_needs_text)
+                return false
+            }
+        }
 
         // Update the message content
         val updatedUserMessages = userMessages.toMutableList()
@@ -587,7 +844,10 @@ class ChatViewModel @Inject constructor(
 
         // Start new conversation from the edited question
         cancelActiveRuns()
-        completeChat(persistSnapshotFirst = true)
+        completeChat(
+            persistSnapshotFirst = true,
+            requestSettings = snapshotRequestSettings()
+        )
         return true
     }
 
@@ -645,6 +905,7 @@ class ChatViewModel @Inject constructor(
                     content = updatedContent,
                     thoughts = updatedThoughts,
                     timeline = updatedTimeline,
+                    webMetadata = if (textChanged) "" else assistantMessage.webMetadata,
                     attachments = updatedAttachments,
                     revisions = updatedRevisions,
                     createdAt = assistantMessage.createdAt
@@ -709,14 +970,37 @@ class ChatViewModel @Inject constructor(
         return Pair(fileName, chatHistoryMarkdown)
     }
 
-    private fun completeChat(persistSnapshotFirst: Boolean = false) {
+    private fun snapshotRequestSettings(): RequestSettings = RequestSettings(
+        platforms = resolveSelectedPlatforms(enabledPlatformsInChat, _platformsInApp.value)
+            .map { IndexedValue(it.index, resolvePlatformModel(it.value)) },
+        deepSeekEffort = DeepSeekReasoningEffort.fromValue(_chatRoom.value.deepSeekReasoningEffort),
+        webSearchEnabled = _chatRoom.value.webSearchEnabled,
+        deepSeekAttachmentsEnabled = deepSeekModelSettings.value.flashAttachments,
+        deepSeekModelSettings = deepSeekModelSettings.value
+    )
+
+    private fun refreshModelSettings(requestSettings: RequestSettings): RequestSettings {
+        val settings = deepSeekModelSettings.value
+        return requestSettings.copy(
+            platforms = requestSettings.platforms.map { (index, platform) ->
+                val configuredPlatform = _platformsInApp.value.firstOrNull { it.uid == platform.uid } ?: platform
+                IndexedValue(index, resolvePlatformModel(configuredPlatform, mapOf(platform.uid to platform.model), settings))
+            },
+            deepSeekAttachmentsEnabled = settings.flashAttachments,
+            deepSeekModelSettings = settings
+        )
+    }
+
+    private fun completeChat(
+        persistSnapshotFirst: Boolean = false,
+        requestSettings: RequestSettings
+    ) {
         // Update all the platform loading states to Loading
         _loadingStates.update { List(enabledPlatformsInChat.size) { LoadingState.Loading } }
         val turnIndex = _groupedMessages.value.assistantMessages.lastIndex
 
         viewModelScope.launch {
-            val platforms = resolveSelectedPlatforms(enabledPlatformsInChat, _platformsInApp.value)
-                .map { IndexedValue(it.index, resolvePlatformModel(it.value)) }
+            val platforms = requestSettings.platforms
             val unavailableIndexes = enabledPlatformsInChat.indices - platforms.mapTo(mutableSetOf()) { it.index }
             _loadingStates.update { states ->
                 states.toMutableList().apply {
@@ -739,7 +1023,8 @@ class ChatViewModel @Inject constructor(
                     profileUid = platform.uid,
                     providerSnapshot = platform.compatibleType.name,
                     modelSnapshot = platform.model,
-                    createdAt = timestamp
+                    createdAt = timestamp,
+                    webSearchEnabled = requestSettings.deepSeekModelSettings.webSearchForRequest(platform, requestSettings.webSearchEnabled)
                 )
             }
             val chatRoom = _chatRoom.value.copy(
@@ -750,6 +1035,7 @@ class ChatViewModel @Inject constructor(
                 },
                 updatedAt = timestamp
             )
+            var persistedModels = emptyMap<String, String>()
             persistBeforeProvider(
                 persist = {
                     if (persistSnapshotFirst && _chatRoom.value.id > 0) {
@@ -759,17 +1045,29 @@ class ChatViewModel @Inject constructor(
                             chatPlatformModels = _chatPlatformModels.value
                         )
                     }
+                    persistedModels = _chatPlatformModels.value.filterKeys { it in chatRoom.enabledPlatform }
                     chatRepository.persistAgentTurn(
                         PersistAgentTurnRequest(
                             chatRoom = chatRoom,
                             userMessage = userMessage,
                             runs = runs,
-                            chatPlatformModels = _chatPlatformModels.value.filterKeys { it in chatRoom.enabledPlatform }
+                            chatPlatformModels = persistedModels
                         )
                     )
                 },
                 startProvider = { persisted ->
-                    _chatRoom.update { persisted.chatRoom }
+                    val latestEffort = _chatRoom.value.deepSeekReasoningEffort
+                    val latestWebSearch = _chatRoom.value.webSearchEnabled
+                    _chatRoom.update {
+                        persisted.chatRoom.copy(deepSeekReasoningEffort = latestEffort, webSearchEnabled = latestWebSearch)
+                    }
+                    // A new chat has no ID when the preference changes. Persist any newer choice
+                    // as soon as its first turn creates the chat, even if the screen is closed.
+                    val webSearchWrite = if (latestWebSearch != persisted.chatRoom.webSearchEnabled) {
+                        webSearchPreferenceStore.save(persisted.chatRoom.id, latestWebSearch)
+                    } else {
+                        null
+                    }
                     _groupedMessages.update { groupedMessages ->
                         groupedMessages.copy(
                             userMessages = groupedMessages.userMessages.toMutableList().apply {
@@ -788,16 +1086,29 @@ class ChatViewModel @Inject constructor(
                     val contextMessages = _groupedMessages.value
                     agentRunCoordinator.start(
                         platforms.mapIndexed { runIndex, (_, platform) ->
+                            val requestContext = contextMessages.forDeepSeekAttachments(platform, requestSettings.deepSeekAttachmentsEnabled)
                             AgentRunRequest(
                                 runId = runs[runIndex].runId,
                                 chatId = persisted.chatRoom.id,
                                 assistantMessage = persisted.assistantMessages[runIndex],
                                 platform = platform,
-                                userMessages = contextMessages.userMessages,
-                                assistantMessages = contextMessages.assistantMessages
+                                userMessages = requestContext.userMessages,
+                                assistantMessages = requestContext.assistantMessages,
+                                deepSeekEffort = effectiveDeepSeekEffort(platform, requestSettings.deepSeekEffort, requestSettings.deepSeekModelSettings),
+                                webSearchEnabled = runs[runIndex].webSearchEnabled
                             )
                         }
                     )
+                    if (webSearchWrite != null) awaitWebSearchSave(webSearchWrite)
+                    if (latestEffort != persisted.chatRoom.deepSeekReasoningEffort) {
+                        DeepSeekReasoningEffort.fromValue(_chatRoom.value.deepSeekReasoningEffort)?.let { effort ->
+                            saveDeepSeekEffort(persisted.chatRoom.id, effort)
+                        }
+                    }
+                    val latestModels = _chatPlatformModels.value.filterKeys { it in chatRoom.enabledPlatform }
+                    if (latestModels != persistedModels) {
+                        saveChatModels(persisted.chatRoom.id, latestModels)
+                    }
                 },
                 onFailure = { error ->
                     showPersistenceFailure(turnIndex, platforms.map { it.index }, error)
@@ -966,12 +1277,12 @@ class ChatViewModel @Inject constructor(
     }
 
     private fun trySendPendingQuestionIfReady() {
-        val queuedQuestion = pendingQuestionText ?: return
+        val queuedQuestion = pendingQuestion ?: return
         val attachments = _selectedAttachments.value
 
         if (attachments.any { it.status == ChatAttachmentDraft.Status.Failed }) {
-            restoreQueuedQuestion(queuedQuestion)
-            pendingQuestionText = null
+            restoreQueuedQuestion(queuedQuestion.text)
+            pendingQuestion = null
             _loadingStates.update { List(enabledPlatformsInChat.size) { LoadingState.Idle } }
             return
         }
@@ -980,17 +1291,21 @@ class ChatViewModel @Inject constructor(
             return
         }
 
-        if (queuedQuestion.isBlank() && attachments.none { it.status == ChatAttachmentDraft.Status.Ready }) {
-            pendingQuestionText = null
+        if (queuedQuestion.text.isBlank() && attachments.none { it.status == ChatAttachmentDraft.Status.Ready }) {
+            pendingQuestion = null
             _loadingStates.update { List(enabledPlatformsInChat.size) { LoadingState.Idle } }
             return
         }
 
-        pendingQuestionText = null
-        sendQuestion(queuedQuestion, attachments)
+        pendingQuestion = null
+        sendQuestion(queuedQuestion.text, attachments, queuedQuestion.settings)
     }
 
-    private fun sendQuestion(questionText: String, attachments: List<ChatAttachmentDraft>) {
+    private fun sendQuestion(
+        questionText: String,
+        attachments: List<ChatAttachmentDraft>,
+        requestSettings: RequestSettings
+    ) {
         if (_isContextBusy.value) return
         if (question.text.isBlank() && questionText.isNotBlank()) restoreQueuedQuestion(questionText)
         val draftAtStart = question.text.toString()
@@ -1003,30 +1318,54 @@ class ChatViewModel @Inject constructor(
         )
         contextOperationJob = viewModelScope.launch {
             _isContextBusy.value = true
+            var started = false
             try {
-                val platforms = enabledPlatformsInChat.mapNotNull { uid ->
-                    _platformsInApp.value.firstOrNull { it.uid == uid }?.let(::resolvePlatformModel)
-                }
-                for (platform in platforms) {
-                    val issue = chatRepository.validateDraftCapacity(platform, message) ?: continue
-                    if (issue.status == CompactionStatus.NEEDS_CAPACITY) {
-                        sendAfterContextSetup = true
-                        _chatContextState.value = ChatContextState(platform, chatRepository.getModelContextSettings(platform))
-                    } else {
-                        _attachmentNotice.value = issue.message
+                var currentSettings = refreshModelSettings(requestSettings)
+                while (true) {
+                    if (message.attachments.isNotEmpty() && currentSettings.platforms.any { (_, platform) ->
+                            ModelConstants.isDeepSeekEndpoint(platform.apiUrl) && !currentSettings.deepSeekModelSettings.attachments(platform.model)
+                        }) {
+                        _attachmentNotice.value = ContextCompat.getString(context, R.string.deepseek_model_attachments_disabled)
+                        return@launch
                     }
-                    return@launch
+                    if (currentSettings.platforms.any { (_, platform) ->
+                            ModelConstants.isDeepSeekEndpoint(platform.apiUrl) && platform.model == ModelConstants.DEEPSEEK_DEFAULT_MODEL
+                        }) {
+                        val encoder = dev.chungjungsoo.gptmobile.data.agent.provider.ProviderAttachmentEncoder(context)
+                        message.attachments.forEach { attachment ->
+                            encoder.encodeDeepSeekImage(attachment.filePathForDisplay, validateOnly = true)
+                        }
+                    }
+                    for ((_, platform) in currentSettings.platforms) {
+                        val issue = chatRepository.validateDraftCapacity(
+                            platform,
+                            message,
+                            _chatRoom.value.deepSeekContextWindowTokens
+                        ) ?: continue
+                        if (issue.status == CompactionStatus.NEEDS_CAPACITY) {
+                            sendAfterContextSetup = true
+                            _chatContextState.value = loadChatContextState(platform)
+                        } else {
+                            _attachmentNotice.value = issue.message
+                        }
+                        return@launch
+                    }
+                    val latestSettings = refreshModelSettings(requestSettings)
+                    if (currentSettings == latestSettings) break
+                    currentSettings = latestSettings
                 }
                 if (question.text.toString() != draftAtStart || _selectedAttachments.value != attachments) return@launch
                 addMessage(message)
                 if (question.text.toString() == questionText) question.clearText()
                 clearSelectedFiles()
-                completeChat()
+                completeChat(requestSettings = currentSettings)
+                started = true
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                _attachmentNotice.value = error.message ?: context.getString(R.string.chat_context_load_failed)
+                _attachmentNotice.value = error.message ?: ContextCompat.getString(context, R.string.chat_context_load_failed)
             } finally {
+                if (!started) _loadingStates.update { List(enabledPlatformsInChat.size) { LoadingState.Idle } }
                 _isContextBusy.value = false
                 contextOperationJob = null
             }
@@ -1100,7 +1439,7 @@ class ChatViewModel @Inject constructor(
         }
 
         // When message id should sync after saving chats
-        if (_chatRoom.value.id != 0) {
+        if (_chatRoom.value.id > 0) {
             _groupedMessages.update { fetchGroupedMessages(_chatRoom.value.id) }
             return
         }
@@ -1111,14 +1450,10 @@ class ChatViewModel @Inject constructor(
         return groupPersistedMessages(messages, enabledPlatformsInChat, chatId)
     }
 
-    private fun fetchChatRoom() {
+    private fun fetchSavedChatRoom() {
         viewModelScope.launch {
-            _chatRoom.update {
-                if (chatRoomId == 0) {
-                    ChatRoomV2(id = 0, title = "Untitled Chat", enabledPlatform = enabledPlatformsInChat)
-                } else {
-                    chatRepository.fetchChatListV2().first { it.id == chatRoomId }
-                }
+            _chatRoom.value = webSearchPreferenceStore.load(chatRoomId) {
+                chatRepository.fetchChatListV2().first { it.id == chatRoomId }
             }
         }
     }
@@ -1128,6 +1463,17 @@ class ChatViewModel @Inject constructor(
             val allPlatforms = settingRepository.fetchPlatformV2s()
             _platformsInApp.update { allPlatforms }
             initializeChatPlatformModels(allPlatforms)
+            if (chatRoomId == 0 && _chatRoom.value.id < 0) {
+                val settings = deepSeekModelSettings.value
+                _chatRoom.value = ChatRoomV2(
+                    id = 0,
+                    title = "",
+                    enabledPlatform = enabledPlatformsInChat,
+                    webSearchEnabled = selectedDeepSeekPlatforms().any {
+                        settings.webSearchForRequest(it, selectedInChat = settings.webSearchOnByDefault)
+                    }
+                )
+            }
             updateLocalNetworkRequirement(allPlatforms)
             _enabledPlatformsInApp.update { allPlatforms.filter { it.enabled } }
         }
@@ -1139,14 +1485,14 @@ class ChatViewModel @Inject constructor(
         val requiresAccess = determineLocalNetworkAccessRequirement(
             providerNeedsAccess = providerNeedsAccess,
             toolNeedsAccess = {
-                enabledPlatformsInChat.any { profileUid ->
-                    toolConnectionRepository.listBindingsWithConnections(profileUid).any { binding ->
+                selectedProfiles.filterNot { ModelConstants.isDeepSeekEndpoint(it.apiUrl) }.any { profile ->
+                    toolConnectionRepository.listBindingsWithConnections(profile.uid).any { binding ->
                         binding.connection?.endpointUrl?.let(::requiresLocalNetworkAccess) == true
                     }
                 }
             },
             onLookupFailure = {
-                _attachmentNotice.update { context.getString(R.string.local_network_check_failed) }
+                _attachmentNotice.update { ContextCompat.getString(context, R.string.local_network_check_failed) }
             }
         )
         _needsLocalNetworkAccess.update { requiresAccess }
@@ -1156,8 +1502,9 @@ class ChatViewModel @Inject constructor(
         val defaultModels = enabledPlatformsInChat.associateWith { uid ->
             platforms.firstOrNull { it.uid == uid }?.model ?: ""
         }
-        val persistedModels = if (chatRoomId != 0) {
-            chatRepository.fetchChatPlatformModels(chatRoomId)
+        val persistedChatId = _chatRoom.value.id.takeIf { it > 0 } ?: chatRoomId
+        val persistedModels = if (persistedChatId != 0) {
+            chatRepository.fetchChatPlatformModels(persistedChatId)
         } else {
             emptyMap()
         }
@@ -1166,10 +1513,10 @@ class ChatViewModel @Inject constructor(
             persistedModels[uid]?.takeIf { it.isNotBlank() } ?: defaultModel
         }
 
-        _chatPlatformModels.update { mergedModels }
+        _chatPlatformModels.update { current -> mergedModels + current.filterValues { it.isNotBlank() } }
 
-        if (chatRoomId != 0 && mergedModels != persistedModels) {
-            chatRepository.saveChatPlatformModels(chatRoomId, mergedModels)
+        if (persistedChatId != 0 && _chatPlatformModels.value != persistedModels) {
+            chatRepository.saveChatPlatformModels(persistedChatId, _chatPlatformModels.value)
         }
     }
 
@@ -1208,9 +1555,11 @@ class ChatViewModel @Inject constructor(
                 .map { it.id }
                 .distinctUntilChanged()
                 .flatMapLatest { chatId ->
-                    if (chatId > 0) chatRepository.observeAgentRuns(chatId) else flowOf(emptyList())
+                    val runs = if (chatId > 0) chatRepository.observeAgentRuns(chatId) else flowOf(emptyList())
+                    runs.map { chatId to it }
                 }
-                .collect { runs ->
+                .collect { (chatId, runs) ->
+                    loadedAgentRunsChatId = chatId
                     _agentRunsById.update { runs.associateBy(AgentRun::runId) }
                     _runNoticesById.update { current ->
                         pruneTransientChatRunNotices(
@@ -1283,7 +1632,13 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    private fun resolvePlatformModel(platform: PlatformV2): PlatformV2 = resolvePlatformModel(platform, _chatPlatformModels.value)
+    private fun resolvePlatformModel(platform: PlatformV2): PlatformV2 =
+        resolvePlatformModel(platform, _chatPlatformModels.value, deepSeekModelSettings.value)
+
+    private fun selectedDeepSeekPlatforms(): List<PlatformV2> =
+        resolveSelectedPlatforms(enabledPlatformsInChat, _platformsInApp.value)
+            .map { resolvePlatformModel(it.value) }
+            .filter { ModelConstants.isDeepSeekEndpoint(it.apiUrl) }
 
     private fun persistCurrentChatSnapshot() {
         viewModelScope.launch {
@@ -1389,12 +1744,47 @@ internal fun groupedMessagesThroughTurn(
 
 internal fun resolvePlatformModel(
     platform: PlatformV2,
-    chatPlatformModels: Map<String, String>
+    chatPlatformModels: Map<String, String>,
+    deepSeekSettings: DeepSeekModelSettings? = null
 ): PlatformV2 {
     val chatModel = chatPlatformModels[platform.uid]?.trim().orEmpty()
-    if (chatModel.isBlank() || chatModel == platform.model) return platform
+    val selectedModel = chatModel.ifBlank { platform.model }
+    if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl) && deepSeekSettings != null) {
+        val model = deepSeekSettings.resolvedModel(selectedModel)
+        return platform.copy(model = model, reasoning = deepSeekSettings.reasoning(model, platform.reasoning))
+    }
+    return if (selectedModel == platform.model) platform else platform.copy(model = selectedModel)
+}
 
-    return platform.copy(model = chatModel)
+internal fun effectiveDeepSeekEffort(
+    platform: PlatformV2,
+    chatEffort: DeepSeekReasoningEffort?,
+    settings: DeepSeekModelSettings
+): DeepSeekReasoningEffort? {
+    if (!ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) return chatEffort
+    if (settings.reasoningOverride(platform.model) == false) return DeepSeekReasoningEffort.OFF
+    return chatEffort ?: if (platform.reasoning) DeepSeekReasoningEffort.HIGH else DeepSeekReasoningEffort.OFF
+}
+
+internal fun DeepSeekModelSettings.webSearchForRequest(platform: PlatformV2, selectedInChat: Boolean): Boolean =
+    selectedInChat && ModelConstants.isDeepSeekEndpoint(platform.apiUrl) && webSearch(platform.model)
+
+internal fun ChatViewModel.GroupedMessages.forDeepSeekAttachments(
+    platform: PlatformV2,
+    flashAttachmentsEnabled: Boolean
+): ChatViewModel.GroupedMessages {
+    if (!ModelConstants.isDeepSeekEndpoint(platform.apiUrl) ||
+        (platform.model == ModelConstants.DEEPSEEK_DEFAULT_MODEL && flashAttachmentsEnabled)
+    ) return this
+    val keptIndices = userMessages.indices.filter { index ->
+        index == userMessages.lastIndex || userMessages[index].content.isNotBlank()
+    }
+    return copy(
+        userMessages = keptIndices.map { userMessages[it].copy(attachments = emptyList()) },
+        assistantMessages = keptIndices.map { index ->
+            assistantMessages.getOrNull(index).orEmpty().map { it.copy(attachments = emptyList()) }
+        }
+    )
 }
 
 internal fun resolveSelectedPlatforms(

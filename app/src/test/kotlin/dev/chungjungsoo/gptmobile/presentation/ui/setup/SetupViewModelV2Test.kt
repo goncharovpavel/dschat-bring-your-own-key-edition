@@ -3,12 +3,14 @@ package dev.chungjungsoo.gptmobile.presentation.ui.setup
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
 import dev.chungjungsoo.gptmobile.data.dto.Platform
 import dev.chungjungsoo.gptmobile.data.dto.ThemeSetting
 import dev.chungjungsoo.gptmobile.data.huggingface.HuggingFaceTokenStore
 import dev.chungjungsoo.gptmobile.data.localmodel.LocalModelStatus
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.data.network.DeepSeekConnectionCheck
 import dev.chungjungsoo.gptmobile.data.repository.FakeLocalModelRepository
 import dev.chungjungsoo.gptmobile.data.repository.SecretMigrationError
 import dev.chungjungsoo.gptmobile.data.repository.SettingRepository
@@ -27,6 +29,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -193,6 +196,126 @@ class SetupViewModelV2Test {
     }
 
     @Test
+    fun `DeepSeek setup requires a key and shows the result before opening the saved profile`() = runTest {
+        val settings = RecordingSettingRepository()
+        val modelSettings = wizardDeepSeekSettingsStore()
+        val viewModel = setupViewModel(settings = settings, deepSeekModelSettingsStore = modelSettings)
+        var openedProfileUid: String? = null
+
+        viewModel.selectDeepSeek()
+        assertEquals(SetupViewModelV2.WIZARD_STEP_API_KEY, viewModel.wizardStep.value)
+        viewModel.updateApiKey(" ")
+        assertFalse(viewModel.canProceed.value)
+        viewModel.savePlatform(isInitialSetup = true) { openedProfileUid = it }
+        assertTrue(settings.addedPlatforms.isEmpty())
+        assertNull(openedProfileUid)
+
+        viewModel.updateApiKey(" test-key ")
+        assertTrue(viewModel.canProceed.value)
+        viewModel.savePlatform(isInitialSetup = true) { openedProfileUid = it }
+
+        val profile = settings.addedPlatforms.single()
+        assertNull(openedProfileUid)
+        assertEquals(
+            SaveStatus.ConnectionChecked(profile.uid, didRespond = true, showFlashDefaults = true),
+            viewModel.saveStatus.value
+        )
+        val defaults = modelSettings.settings.value
+        val flash = ModelConstants.DEEPSEEK_DEFAULT_MODEL
+        val pro = ModelConstants.DEEPSEEK_PRO_MODEL
+        assertEquals(listOf(flash, pro), defaults.enabledModels)
+        assertTrue(defaults.webSearch(flash))
+        assertTrue(defaults.webSearchOnByDefault)
+        assertTrue(defaults.attachments(flash))
+        assertTrue(defaults.reasoning(flash, profile.reasoning))
+        assertTrue(defaults.reasoning(pro, profile.reasoning))
+        assertFalse(defaults.webSearch(pro))
+        assertFalse(defaults.attachments(pro))
+        assertEquals("DeepSeek", profile.name)
+        assertEquals(ClientType.CUSTOM, profile.compatibleType)
+        assertEquals("https://api.deepseek.com", profile.apiUrl)
+        assertEquals("deepseek-flash", profile.model)
+        assertEquals("test-key", profile.token)
+        assertNull(profile.systemPrompt)
+        assertTrue(profile.enabled)
+        assertTrue(profile.reasoning)
+        assertTrue(profile.stream)
+        assertEquals("", viewModel.apiKey.value)
+    }
+
+    @Test
+    fun `DeepSeek key is saved before one check and retained when the check fails`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val settings = RecordingSettingRepository()
+        val response = CompletableDeferred<Boolean>()
+        val checkedKeys = mutableListOf<String>()
+        val viewModel = setupViewModel(
+            settings = settings,
+            connectionCheck = DeepSeekConnectionCheck { token ->
+                assertEquals(token, settings.addedPlatforms.single().token)
+                checkedKeys += token
+                response.await()
+            }
+        )
+        viewModel.selectDeepSeek()
+        viewModel.updateApiKey(" test-key ")
+
+        viewModel.savePlatform()
+        viewModel.savePlatform()
+        runCurrent()
+
+        assertEquals(listOf("test-key"), checkedKeys)
+        assertEquals(SaveStatus.CheckingConnection, viewModel.saveStatus.value)
+        assertEquals("", viewModel.apiKey.value)
+        viewModel.savePlatform()
+        response.complete(false)
+        advanceUntilIdle()
+
+        val profile = settings.addedPlatforms.single()
+        assertEquals("test-key", profile.token)
+        assertEquals(SaveStatus.ConnectionChecked(profile.uid, false), viewModel.saveStatus.value)
+        viewModel.savePlatform()
+        assertEquals(listOf("test-key"), checkedKeys)
+        assertEquals(1, settings.addedPlatforms.size)
+    }
+
+    @Test
+    fun `DeepSeek check exception shows no response after the key has been saved`() = runTest {
+        val settings = RecordingSettingRepository()
+        val viewModel = setupViewModel(
+            settings = settings,
+            connectionCheck = DeepSeekConnectionCheck { throw IllegalStateException("Connection failed") }
+        )
+        viewModel.selectDeepSeek()
+        viewModel.updateApiKey("test-key")
+
+        viewModel.savePlatform()
+
+        val profile = settings.addedPlatforms.single()
+        assertEquals("test-key", profile.token)
+        assertEquals("", viewModel.apiKey.value)
+        assertEquals(SaveStatus.ConnectionChecked(profile.uid, false), viewModel.saveStatus.value)
+    }
+
+    @Test
+    fun `DeepSeek save failure does not start a connection check`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val settings = GatedSettingRepository(failure = IllegalStateException("Save failed"))
+        var checks = 0
+        val viewModel = gatedSaveViewModel(settings, DeepSeekConnectionCheck { checks++; true })
+        viewModel.selectDeepSeek()
+        viewModel.updateApiKey("test-key")
+
+        viewModel.savePlatform()
+        advanceUntilIdle()
+
+        assertEquals(0, checks)
+        assertTrue(settings.addedPlatforms.isEmpty())
+        assertTrue(viewModel.saveStatus.value is SaveStatus.Error)
+        assertEquals("test-key", viewModel.apiKey.value)
+    }
+
+    @Test
     fun `savePlatform persists a disabled pending platform while the model is downloading`() = runTest {
         val settings = RecordingSettingRepository()
         val localModels = FakeLocalModelRepository()
@@ -286,8 +409,13 @@ private fun huggingFaceTokenStoreWithToken(token: String) = dev.chungjungsoo.gpt
     MapSecretVault(mapOf(dev.chungjungsoo.gptmobile.data.huggingface.HuggingFaceTokenStore.SECRET_REF to token.encodeToByteArray()))
 )
 
-private fun gatedSaveViewModel(settings: GatedSettingRepository) = SetupViewModelV2(
+private fun gatedSaveViewModel(
+    settings: GatedSettingRepository,
+    connectionCheck: DeepSeekConnectionCheck = DeepSeekConnectionCheck { true }
+) = SetupViewModelV2(
     settingRepository = settings,
+    deepSeekConnectionChecker = connectionCheck,
+    deepSeekModelSettingsStore = wizardDeepSeekSettingsStore(),
     localModelRepository = FakeLocalModelRepository(listOf(wizardStoredModel("ready-model"))),
     modelCatalogRepository = defaultWizardCatalog(),
     gatedDownloadCoordinator = wizardGatedCoordinator(),

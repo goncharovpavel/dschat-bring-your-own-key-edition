@@ -39,6 +39,7 @@ import dev.chungjungsoo.gptmobile.data.database.entity.MessageV2
 import dev.chungjungsoo.gptmobile.data.database.entity.effectiveContent
 import dev.chungjungsoo.gptmobile.data.database.entity.effectiveThoughts
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.presentation.common.RadioItem
 import dev.chungjungsoo.gptmobile.presentation.common.SettingItem
 import dev.chungjungsoo.gptmobile.presentation.ui.setup.DownloadedLocalModelOption
 import dev.chungjungsoo.gptmobile.presentation.ui.setup.LocalModelPicker
@@ -96,6 +97,8 @@ fun ChatModelDialog(
     initialModels: Map<String, String>,
     platformNames: Map<String, String>,
     platformClientTypes: Map<String, ClientType> = emptyMap(),
+    deepSeekPlatformUids: Set<String> = emptySet(),
+    enabledDeepSeekModels: List<String> = emptyList(),
     downloadedLocalModels: List<DownloadedLocalModelOption> = emptyList(),
     onNavigateToLocalModels: () -> Unit = {},
     onDismissRequest: () -> Unit,
@@ -122,7 +125,21 @@ fun ChatModelDialog(
                 )
                 platformOrder.forEach { platformUid ->
                     val platformName = platformNames[platformUid] ?: stringResource(R.string.unknown)
-                    if (platformClientTypes[platformUid] == ClientType.LITERT_LM) {
+                    if (platformUid in deepSeekPlatformUids) {
+                        Text(
+                            text = stringResource(R.string.chat_model_for_platform, platformName),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        enabledDeepSeekModels.forEach { model ->
+                            RadioItem(
+                                title = deepSeekModelLabel(model),
+                                description = null,
+                                value = model,
+                                selected = models[platformUid] == model,
+                                onSelected = { models = models + (platformUid to it) }
+                            )
+                        }
+                    } else if (platformClientTypes[platformUid] == ClientType.LITERT_LM) {
                         Text(
                             text = stringResource(R.string.chat_model_for_platform, platformName),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -246,6 +263,7 @@ fun ChatTitleDialog(
 fun UserMessageEditDialog(
     initialQuestion: MessageV2,
     attachments: List<ChatAttachmentDraft>,
+    attachmentsEnabled: Boolean = true,
     onFileSelected: (String) -> Unit,
     onCopyFailed: () -> Unit,
     onFileRemoved: (String) -> Unit,
@@ -297,6 +315,7 @@ fun UserMessageEditDialog(
                 )
                 AttachmentEditorSection(
                     attachments = attachments,
+                    attachmentsEnabled = attachmentsEnabled,
                     onAttachFileClick = { filePickerLauncher.launch("image/*") },
                     onFileRemoved = onFileRemoved
                 )
@@ -328,6 +347,7 @@ fun UserMessageEditDialog(
 fun AssistantMessageEditDialog(
     initialMessage: MessageV2,
     attachments: List<ChatAttachmentDraft>,
+    attachmentsEnabled: Boolean = true,
     onFileSelected: (String) -> Unit,
     onCopyFailed: () -> Unit,
     onFileRemoved: (String) -> Unit,
@@ -390,6 +410,7 @@ fun AssistantMessageEditDialog(
                 )
                 AttachmentEditorSection(
                     attachments = attachments,
+                    attachmentsEnabled = attachmentsEnabled,
                     onAttachFileClick = { filePickerLauncher.launch("image/*") },
                     onFileRemoved = onFileRemoved
                 )
@@ -427,6 +448,7 @@ fun AssistantMessageEditDialog(
 @Composable
 private fun AttachmentEditorSection(
     attachments: List<ChatAttachmentDraft>,
+    attachmentsEnabled: Boolean,
     onAttachFileClick: () -> Unit,
     onFileRemoved: (String) -> Unit
 ) {
@@ -436,10 +458,12 @@ private fun AttachmentEditorSection(
             onFileRemoved = onFileRemoved
         )
     }
-    TextButton(
-        modifier = Modifier.padding(horizontal = 12.dp),
-        onClick = onAttachFileClick
-    ) {
-        Text(text = stringResource(R.string.attach_file))
+    if (attachmentsEnabled) {
+        TextButton(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            onClick = onAttachFileClick
+        ) {
+            Text(text = stringResource(R.string.attach_file))
+        }
     }
 }

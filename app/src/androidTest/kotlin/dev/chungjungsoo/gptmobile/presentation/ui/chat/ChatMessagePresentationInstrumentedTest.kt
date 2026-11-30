@@ -1,19 +1,29 @@
 package dev.chungjungsoo.gptmobile.presentation.ui.chat
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import dev.chungjungsoo.gptmobile.data.billing.DeepSeekCacheSummary
 import dev.chungjungsoo.gptmobile.data.database.entity.AssistantTimelineItem
 import dev.chungjungsoo.gptmobile.data.database.entity.AssistantTimelineItemType
 import dev.chungjungsoo.gptmobile.data.database.entity.ToolEvent
@@ -29,6 +39,33 @@ class ChatMessagePresentationInstrumentedTest {
     val composeRule = createComposeRule()
 
     @Test
+    fun composerCanToggleWebSearchAndSendAnImageWithoutText() {
+        var sent = false
+        composeRule.setContent {
+            GPTMobileTheme {
+                var searchEnabled by remember { mutableStateOf(false) }
+                ChatInputBox(
+                    selectedAttachments = listOf(
+                        ChatAttachmentDraft("/missing/example.png", status = ChatAttachmentDraft.Status.Ready)
+                    ),
+                    showWebSearch = true,
+                    webSearchSelected = searchEnabled,
+                    onToggleWebSearch = { searchEnabled = !searchEnabled },
+                    onSendButtonClick = { sent = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("web_search_check", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Search the web").assertIsOff().performClick().assertIsOn()
+        composeRule.onNodeWithTag("web_search_check", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithContentDescription("Send").performClick()
+        composeRule.runOnIdle { assertTrue(sent) }
+        composeRule.onNodeWithContentDescription("Search the web").assertIsOn().performClick().assertIsOff()
+        composeRule.onNodeWithTag("web_search_check", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun completedMessageShowsInlineToolbar() {
         composeRule.setContent {
             GPTMobileTheme {
@@ -41,6 +78,8 @@ class ChatMessagePresentationInstrumentedTest {
         }
 
         composeRule.onNodeWithContentDescription("Message actions").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Copy Text").assertDoesNotExist()
+        composeRule.onNodeWithText("Details").performClick()
         composeRule.onNodeWithContentDescription("Copy Text").assertExists()
         composeRule.onNodeWithContentDescription("Select Text").assertExists()
     }
@@ -82,7 +121,10 @@ class ChatMessagePresentationInstrumentedTest {
         composeRule.onNodeWithContentDescription("Copy Text").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Message actions").assertDoesNotExist()
         composeRule.onNodeWithText("Answer").assertExists()
-        composeRule.onNodeWithText("●").assertExists()
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.onNodeWithText("Answer").assertExists()
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
         composeRule.onNodeWithContentDescription("Tool in progress").assertDoesNotExist()
     }
 
@@ -103,8 +145,10 @@ class ChatMessagePresentationInstrumentedTest {
             }
         }
 
-        composeRule.onAllNodesWithText("●").assertCountEquals(1)
         composeRule.onNodeWithText("Details").assertExists()
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
         composeRule.onNodeWithContentDescription("Tool in progress").assertDoesNotExist()
     }
 
@@ -138,6 +182,7 @@ class ChatMessagePresentationInstrumentedTest {
             }
         }
 
+        composeRule.onNodeWithContentDescription("notes.txt").assertExists()
         composeRule.onNodeWithText("Details").performClick()
 
         composeRule.onAllNodesWithText("●").assertCountEquals(1)
@@ -180,6 +225,7 @@ class ChatMessagePresentationInstrumentedTest {
             }
         }
 
+        composeRule.onNodeWithText("Details").performClick()
         composeRule.onNodeWithContentDescription("Message actions").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Copy Text").assertDoesNotExist()
         composeRule.onNodeWithContentDescription("Retry").assertExists()
@@ -198,6 +244,7 @@ class ChatMessagePresentationInstrumentedTest {
             }
         }
 
+        composeRule.onNodeWithText("Details").performClick()
         composeRule.onNodeWithContentDescription("Copy Text").assertExists()
         composeRule.onNodeWithContentDescription("Retry").assertExists()
         composeRule.onAllNodesWithText("Retry may run assigned tools again.").assertCountEquals(1)
@@ -205,13 +252,14 @@ class ChatMessagePresentationInstrumentedTest {
 
     @Test
     fun expandedDetailsKeepProcessesAboveSingleAnswer() {
+        val thoughts = "Thought process " + "additional reasoning ".repeat(8)
         composeRule.setContent {
             GPTMobileTheme {
                 OpponentChatBubble(
                     text = "Answer",
-                    thoughts = "Thought process",
+                    thoughts = thoughts,
                     timeline = listOf(
-                        AssistantTimelineItem(AssistantTimelineItemType.THINKING, content = "Thought process"),
+                        AssistantTimelineItem(AssistantTimelineItemType.THINKING, content = thoughts),
                         AssistantTimelineItem(AssistantTimelineItemType.TEXT, content = "Answer"),
                         AssistantTimelineItem(AssistantTimelineItemType.TOOL, toolSequence = 0)
                     ),
@@ -223,23 +271,224 @@ class ChatMessagePresentationInstrumentedTest {
             }
         }
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            composeRule.onAllNodesWithText("Answer").fetchSemanticsNodes().size == 1
-        }
         composeRule.onAllNodesWithText("Answer").assertCountEquals(1)
+        composeRule.onNodeWithText("View thinking process").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Expand tool trace").assertDoesNotExist()
         composeRule.onNodeWithText("Details").performClick()
         composeRule.onAllNodesWithText("Answer").assertCountEquals(1)
+        composeRule.onNodeWithText("Thought process", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("View thinking process").performClick()
         val detailsTop = composeRule.onNodeWithText("Details").fetchSemanticsNode().boundsInRoot.top
-        val thinkingTop = composeRule.onNodeWithText("View thinking process").fetchSemanticsNode().boundsInRoot.top
+        val thinkingTop = composeRule.onNodeWithText("Hide thinking").fetchSemanticsNode().boundsInRoot.top
         val toolTop = composeRule.onNodeWithContentDescription("Expand tool trace").fetchSemanticsNode().boundsInRoot.top
         val answerTop = composeRule.onNodeWithText("Answer").fetchSemanticsNode().boundsInRoot.top
         assertTrue(detailsTop < thinkingTop)
         assertTrue(thinkingTop < toolTop)
         assertTrue(toolTop < answerTop)
+        composeRule.onNodeWithText("Thought process", substring = true).assertExists()
         composeRule.onNodeWithContentDescription("Expand tool trace").performClick()
         composeRule.onNodeWithText("Arguments:").assertExists()
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.onAllNodesWithText("Answer").assertCountEquals(1)
+        composeRule.onNodeWithText("Thought process", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Arguments:").assertDoesNotExist()
+    }
+
+    @Test
+    fun expandedLegacyDetailsKeepThinkingHiddenUntilRequested() {
+        val thoughts = "Legacy reasoning " + "additional reasoning ".repeat(8)
+        composeRule.setContent {
+            GPTMobileTheme {
+                OpponentChatBubble(
+                    text = "Legacy answer",
+                    thoughts = thoughts,
+                    toolEvents = listOf(toolEvent()),
+                    canRetry = false,
+                    isLoading = false,
+                    contentIdentity = "legacy-message",
+                    detailsExpandedByDefault = true,
+                    detailsHeader = { Text("Reply indicator") },
+                    detailsContent = { Text("Reply details and cost") }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Legacy answer").assertExists()
+        composeRule.onNodeWithText("Reply indicator").assertExists()
+        composeRule.onNodeWithText("Reply details and cost").assertExists()
+        composeRule.onNodeWithContentDescription("Expand tool trace").assertExists()
+        composeRule.onNodeWithText("Legacy reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithText("View thinking process").performClick()
-        composeRule.onNodeWithText("Thought process").assertExists()
+        composeRule.onNodeWithText("Legacy reasoning", substring = true).assertExists()
+        composeRule.onNodeWithText("Hide thinking").performClick()
+        composeRule.onNodeWithText("Legacy reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun timelineThinkingStaysHiddenWhileStreamingUntilRequested() {
+        assertStreamingThinkingBehavior(useTimeline = true)
+    }
+
+    @Test
+    fun legacyThinkingStaysHiddenWhileStreamingUntilRequested() {
+        assertStreamingThinkingBehavior(useTimeline = false)
+    }
+
+    private fun assertStreamingThinkingBehavior(useTimeline: Boolean) {
+        var thoughts by mutableStateOf("Streamed reasoning")
+        var answer by mutableStateOf("")
+        var contentIdentity by mutableStateOf("first-run")
+        composeRule.setContent {
+            GPTMobileTheme {
+                OpponentChatBubble(
+                    text = answer,
+                    thoughts = thoughts,
+                    timeline = if (useTimeline) {
+                        listOf(AssistantTimelineItem(AssistantTimelineItemType.THINKING, content = thoughts))
+                    } else {
+                        emptyList()
+                    },
+                    canRetry = false,
+                    isLoading = true,
+                    contentIdentity = contentIdentity,
+                    detailsIdentity = "stable-reply"
+                )
+            }
+        }
+
+        composeRule.onAllNodesWithText("●", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onNodeWithText("View thinking process").assertDoesNotExist()
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.onNodeWithText("View thinking process").assertExists()
+        composeRule.onNodeWithText("Streamed reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("●", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.runOnIdle { thoughts = "Streamed reasoning grows" }
+        composeRule.onNodeWithText("Streamed reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("View thinking process").performClick()
+        composeRule.onNodeWithText("Streamed reasoning grows").assertExists()
+        composeRule.onAllNodesWithText("●", useUnmergedTree = true).assertCountEquals(1)
+
+        composeRule.runOnIdle { thoughts = "Streamed reasoning grows again" }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithText("Streamed reasoning grows again").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText("Hide thinking").assertExists()
+
+        composeRule.runOnIdle { contentIdentity = "second-run" }
+        composeRule.onNodeWithText("View thinking process").assertExists()
+        composeRule.onNodeWithText("Streamed reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("●", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onNodeWithText("View thinking process").performClick()
+        composeRule.onNodeWithText("Streamed reasoning grows again").assertExists()
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.onNodeWithText("View thinking process").assertExists()
+        composeRule.onNodeWithText("Streamed reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
+
+        composeRule.runOnIdle { answer = "Answer in progress" }
+        composeRule.onNodeWithText("Answer in progress").assertExists()
+        composeRule.onNodeWithText("Streamed reasoning", substring = true, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onAllNodesWithText("●", useUnmergedTree = true).assertCountEquals(1)
+    }
+
+    @Test
+    fun replyExpansionDefaultsAndOverridesAreIndependent() {
+        var expandedByDefault by mutableStateOf(false)
+        composeRule.setContent {
+            GPTMobileTheme {
+                Column {
+                    OpponentChatBubble(
+                        text = "First answer",
+                        canRetry = true,
+                        isLoading = false,
+                        detailsIdentity = "first",
+                        detailsExpandedByDefault = expandedByDefault,
+                        revisionIndexLabel = "1 / 2",
+                        detailsHeader = { Text("Reply indicator") }
+                    ) {
+                        Text("Reply details and cost")
+                    }
+                    OpponentChatBubble(
+                        text = "Second answer",
+                        canRetry = false,
+                        isLoading = false,
+                        detailsIdentity = "second",
+                        detailsExpandedByDefault = expandedByDefault,
+                        detailsHeader = { Text("Second reply details") }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("First answer").assertExists()
+        composeRule.onNodeWithText("Second answer").assertExists()
+        composeRule.onNodeWithText("Reply details and cost").assertDoesNotExist()
+        composeRule.onNodeWithText("Reply indicator").assertDoesNotExist()
+        composeRule.onNodeWithText("1 / 2").assertDoesNotExist()
+        composeRule.onAllNodesWithText("Details")[0].performClick()
+        composeRule.onNodeWithText("First answer").assertExists()
+        composeRule.onNodeWithText("Reply details and cost").assertExists()
+        composeRule.onNodeWithText("Reply indicator").assertExists()
+        composeRule.onNodeWithText("1 / 2").assertExists()
+        composeRule.onNodeWithText("Retry may run assigned tools again.").assertExists()
+        composeRule.onNodeWithText("Second answer").assertExists()
+        composeRule.onNodeWithText("Second reply details").assertDoesNotExist()
+
+        composeRule.runOnIdle { expandedByDefault = true }
+        composeRule.onNodeWithText("Second reply details").assertExists()
+        composeRule.onAllNodesWithText("Details")[0].performClick()
+        composeRule.onNodeWithText("First answer").assertExists()
+        composeRule.onNodeWithText("Reply details and cost").assertDoesNotExist()
+        composeRule.runOnIdle { expandedByDefault = false }
+        composeRule.onNodeWithText("Second reply details").assertDoesNotExist()
+        composeRule.runOnIdle { expandedByDefault = true }
+        composeRule.onNodeWithText("First answer").assertExists()
+        composeRule.onNodeWithText("Second answer").assertExists()
+        composeRule.onNodeWithText("Reply details and cost").assertDoesNotExist()
+        composeRule.onNodeWithText("Second reply details").assertExists()
+    }
+
+    @Test
+    fun expandedStreamingReplyStaysOpenAsItsContentIdentityChanges() {
+        var text by mutableStateOf("Part one")
+        var contentIdentity by mutableStateOf("pending")
+        composeRule.setContent {
+            GPTMobileTheme {
+                OpponentChatBubble(
+                    text = text,
+                    canRetry = false,
+                    isLoading = true,
+                    detailsIdentity = "stable-reply",
+                    contentIdentity = contentIdentity,
+                    detailsHeader = { Text("Reply indicator") }
+                )
+            }
+        }
+        composeRule.onNodeWithText("Details").performClick()
+        composeRule.runOnIdle {
+            text = "Part one and two"
+            contentIdentity = "persisted-run"
+        }
+        composeRule.onNodeWithText("Part one and two").assertExists()
+        composeRule.onNodeWithText("Reply indicator").assertExists()
+        composeRule.onAllNodesWithText("●").assertCountEquals(1)
+    }
+
+    @Test
+    fun replyDetailsShowReplyAndChatCacheStatistics() {
+        composeRule.setContent {
+            GPTMobileTheme {
+                DeepSeekReplyDetails(
+                    run = null,
+                    identity = "reply",
+                    replyCache = DeepSeekCacheSummary(1500, 2000),
+                    chatCache = DeepSeekCacheSummary()
+                )
+            }
+        }
+        composeRule.onNodeWithText("Reply details").performClick()
+        composeRule.onNodeWithText("DeepSeek cache — 75% (1,500 of 2,000 input tokens)").assertExists()
+        composeRule.onNodeWithText("DeepSeek cache for chat — No data").assertExists()
     }
 
     @Test

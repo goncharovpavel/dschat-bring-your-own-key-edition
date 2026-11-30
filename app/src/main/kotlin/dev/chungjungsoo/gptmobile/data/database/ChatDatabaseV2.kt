@@ -8,6 +8,7 @@ import dev.chungjungsoo.gptmobile.data.database.dao.AgentRunDao
 import dev.chungjungsoo.gptmobile.data.database.dao.ChatPlatformModelV2Dao
 import dev.chungjungsoo.gptmobile.data.database.dao.ChatRoomV2Dao
 import dev.chungjungsoo.gptmobile.data.database.dao.CompactionDao
+import dev.chungjungsoo.gptmobile.data.database.dao.DeepSeekRequestCostDao
 import dev.chungjungsoo.gptmobile.data.database.dao.LocalModelDao
 import dev.chungjungsoo.gptmobile.data.database.dao.MessageV2Dao
 import dev.chungjungsoo.gptmobile.data.database.dao.PlatformV2Dao
@@ -20,6 +21,7 @@ import dev.chungjungsoo.gptmobile.data.database.entity.ChatAttachmentListConvert
 import dev.chungjungsoo.gptmobile.data.database.entity.ChatPlatformModelV2
 import dev.chungjungsoo.gptmobile.data.database.entity.ChatRoomV2
 import dev.chungjungsoo.gptmobile.data.database.entity.ContextCheckpointEntity
+import dev.chungjungsoo.gptmobile.data.database.entity.DeepSeekRequestCost
 import dev.chungjungsoo.gptmobile.data.database.entity.LocalModel
 import dev.chungjungsoo.gptmobile.data.database.entity.MessageV2
 import dev.chungjungsoo.gptmobile.data.database.entity.ModelCapacityEntity
@@ -40,9 +42,10 @@ import dev.chungjungsoo.gptmobile.data.database.entity.ToolEvent
         ToolEvent::class,
         LocalModel::class,
         ContextCheckpointEntity::class,
-        ModelCapacityEntity::class
+        ModelCapacityEntity::class,
+        DeepSeekRequestCost::class
     ],
-    version = 11,
+    version = 14,
     exportSchema = true
 )
 @TypeConverters(
@@ -62,4 +65,5 @@ abstract class ChatDatabaseV2 : RoomDatabase() {
     abstract fun toolConnectionDao(): ToolConnectionDao
     abstract fun localModelDao(): LocalModelDao
     abstract fun compactionDao(): CompactionDao
+    abstract fun deepSeekRequestCostDao(): DeepSeekRequestCostDao
 }

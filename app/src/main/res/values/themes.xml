@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.GPTMobile" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.GPTMobile" parent="Theme.AppCompat.DayNight.NoActionBar" />
 
     <style name="Theme.GPTMobile.Starting" parent="Theme.SplashScreen.IconBackground">
         <item name="windowSplashScreenBackground">@color/splash_window_background</item>

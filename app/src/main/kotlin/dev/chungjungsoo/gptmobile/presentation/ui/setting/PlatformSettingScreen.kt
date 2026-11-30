@@ -80,6 +80,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.chungjungsoo.gptmobile.R
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.localruntime.LocalAccelerators
 import dev.chungjungsoo.gptmobile.data.model.ClientType
 import dev.chungjungsoo.gptmobile.presentation.common.EmptyErrorState
@@ -91,6 +92,8 @@ import dev.chungjungsoo.gptmobile.presentation.theme.fastEffectsSpec
 import dev.chungjungsoo.gptmobile.util.formatPlatformTimeout
 import dev.chungjungsoo.gptmobile.util.pinnedExitUntilCollapsedScrollBehavior
 import dev.chungjungsoo.gptmobile.util.requiresLocalNetworkAccess
+
+private const val LEGACY_TOOL_SETTINGS_VISIBLE = false
 
 internal fun apiKeySummary(
     token: String?,
@@ -115,6 +118,7 @@ fun PlatformSettingScreen(
         canScroll = { scrollState.canScrollForward || scrollState.canScrollBackward }
     )
     val platform by settingViewModel.platformState.collectAsStateWithLifecycle()
+    val deepSeekBalance by settingViewModel.deepSeekBalance.collectAsStateWithLifecycle()
     val platformLoadState by settingViewModel.platformLoadState.collectAsStateWithLifecycle()
     val dialogState by settingViewModel.dialogState.collectAsStateWithLifecycle()
     val isDeleted by settingViewModel.isDeleted.collectAsStateWithLifecycle()
@@ -225,6 +229,8 @@ fun PlatformSettingScreen(
                     verticalArrangement = Arrangement.spacedBy(24.dp)
                 ) {
                     val isLocalPlatform = platformData.compatibleType == ClientType.LITERT_LM
+                    val isDeepSeek = ModelConstants.isDeepSeekEndpoint(platformData.apiUrl)
+                    val canEditApiUrl = !isDeepSeek
                     val isReasoningDisabled = platformData.compatibleType == ClientType.OPENAI && platformData.reasoning
                     val notSetText = stringResource(R.string.not_set)
                     var isAdvancedExpanded by rememberSaveable(platformData.uid) { mutableStateOf(false) }
@@ -254,9 +260,9 @@ fun PlatformSettingScreen(
                                 modifier = Modifier.heightIn(min = 64.dp),
                                 title = stringResource(R.string.api_url),
                                 description = platformData.apiUrl,
-                                enabled = platformData.enabled,
+                                enabled = platformData.enabled && canEditApiUrl,
                                 onItemClick = settingViewModel::openApiUrlDialog,
-                                showTrailingIcon = true,
+                                showTrailingIcon = canEditApiUrl,
                                 showLeadingIcon = true,
                                 leadingIcon = {
                                     Icon(
@@ -287,12 +293,16 @@ fun PlatformSettingScreen(
                         }
                     }
 
+                    if (isDeepSeek) {
+                        DeepSeekBalanceSection(deepSeekBalance, settingViewModel::refreshDeepSeekBalance)
+                    }
+
                     SettingsSection(title = stringResource(R.string.model_and_generation)) {
                         val modelDescription = downloadedLocalModels
                             .firstOrNull { it.catalogEntryId == platformData.model }
                             ?.displayName
                             ?: platformData.model
-                        SettingItem(
+                        if (!isDeepSeek) SettingItem(
                             modifier = Modifier.heightIn(min = 64.dp),
                             title = stringResource(R.string.api_model),
                             description = modelDescription,
@@ -307,7 +317,7 @@ fun PlatformSettingScreen(
                                 )
                             }
                         )
-                        if (!isLocalPlatform) {
+                        if (!isLocalPlatform && !isDeepSeek) {
                             ExtendedThinkingSwitch(
                                 modifier = Modifier.heightIn(min = 64.dp),
                                 enabled = platformData.enabled,
@@ -480,7 +490,7 @@ fun PlatformSettingScreen(
                         }
                     }
 
-                    SettingsSection(title = stringResource(R.string.tools)) {
+                    if (!isDeepSeek && LEGACY_TOOL_SETTINGS_VISIBLE) SettingsSection(title = stringResource(R.string.tools)) {
                         SettingItem(
                             modifier = Modifier.heightIn(min = 64.dp),
                             title = stringResource(R.string.search_backend),
@@ -795,12 +805,13 @@ fun ExtendedThinkingSwitch(
     modifier: Modifier,
     enabled: Boolean,
     isChecked: Boolean,
+    showDescription: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     PreferenceListSwitch(
         modifier = modifier,
         title = stringResource(R.string.extended_thinking),
-        description = stringResource(R.string.extended_thinking_description),
+        description = if (showDescription) stringResource(R.string.extended_thinking_description) else null,
         icon = ImageVector.vectorResource(id = R.drawable.ic_model),
         enabled = enabled,
         isChecked = isChecked,
@@ -809,7 +820,7 @@ fun ExtendedThinkingSwitch(
 }
 
 @Composable
-private fun PreferenceListSwitch(
+internal fun PreferenceListSwitch(
     modifier: Modifier,
     title: String,
     description: String? = null,

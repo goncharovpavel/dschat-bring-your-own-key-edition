@@ -19,7 +19,7 @@ val Migrating: ImageVector
         viewportHeight = 960.0f
     ).apply {
         path(
-            fill = SolidColor(Color(0xFF006C50)),
+            fill = SolidColor(Color(0xFF4056BE)),
             stroke = null,
             strokeLineWidth = 0.0f,
             strokeLineCap = Butt,

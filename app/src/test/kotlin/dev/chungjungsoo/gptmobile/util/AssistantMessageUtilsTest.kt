@@ -28,6 +28,22 @@ class AssistantMessageUtilsTest {
     }
 
     @Test
+    fun `formatAssistantErrorContent replaces only the error note for display`() {
+        val error = "Request timed out."
+        val format = { message: String, partial: Boolean ->
+            assertEquals(error, message)
+            if (partial) "[Ответ прерван]" else "Ошибка"
+        }
+
+        assertEquals("Ошибка", formatAssistantErrorContent(buildAssistantErrorContent("", error), format))
+        assertEquals(
+            "Partial answer\n\n[Ответ прерван]",
+            formatAssistantErrorContent(buildAssistantErrorContent("Partial answer", error), format)
+        )
+        assertEquals("Complete answer", formatAssistantErrorContent("Complete answer", format))
+    }
+
+    @Test
     fun `isAssistantErrorMessage detects explicit error marker`() {
         assertTrue(isAssistantErrorMessage("Error: Request timed out."))
         assertTrue(isAssistantErrorMessage("  Error: Network unavailable."))

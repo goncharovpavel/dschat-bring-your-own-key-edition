@@ -22,6 +22,18 @@ interface AgentRunDao {
     @Query("SELECT * FROM agent_runs WHERE chat_id = :chatId ORDER BY created_at, run_id")
     fun observeByChatId(chatId: Int): Flow<List<AgentRun>>
 
+    @Query("UPDATE agent_runs SET first_context_user_message_id = :messageId WHERE run_id = :runId")
+    suspend fun setFirstContextUserMessageId(runId: String, messageId: Int)
+
+    @Query(
+        "UPDATE agent_runs SET request_endpoint = :endpoint, requested_model = :model, requested_effort = :effort " +
+            "WHERE run_id = :runId AND request_endpoint IS NULL"
+    )
+    suspend fun recordDeepSeekRequest(runId: String, endpoint: String, model: String, effort: String?)
+
+    @Query("UPDATE agent_runs SET response_model = :model WHERE run_id = :runId AND response_model IS NULL")
+    suspend fun recordDeepSeekResponseModel(runId: String, model: String)
+
     @Query(
         "UPDATE agent_runs SET status = :status, started_at = :startedAt, " +
             "completed_at = :completedAt, terminal_error = :terminalError WHERE run_id = :runId"

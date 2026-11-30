@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -39,6 +40,9 @@ import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.fromHtml
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -61,10 +65,13 @@ fun SetupPlatformWizardScreen(
     setupViewModel: SetupViewModelV2 = hiltViewModel(),
     onComplete: () -> Unit,
     onBackAction: () -> Unit,
-    onNavigateToLocalModels: () -> Unit = {}
+    onDeepSeekSaved: (String) -> Unit,
+    onNavigateToLocalModels: () -> Unit = {},
+    isInitialSetup: Boolean = false
 ) {
     val wizardStep by setupViewModel.wizardStep.collectAsStateWithLifecycle()
     val selectedClientType by setupViewModel.selectedClientType.collectAsStateWithLifecycle()
+    val isDeepSeekPreset by setupViewModel.isDeepSeekPreset.collectAsStateWithLifecycle()
     val catalogModels by setupViewModel.catalogLocalModels.collectAsStateWithLifecycle()
     val downloadState by setupViewModel.localModelDownloadState.collectAsStateWithLifecycle()
     val canProceed by setupViewModel.canProceed.collectAsStateWithLifecycle()
@@ -74,13 +81,17 @@ fun SetupPlatformWizardScreen(
         setupViewModel.selectLocalModel(entry.id)
     }
 
-    val isSaving = saveStatus is SaveStatus.Saving
+    val isCheckingConnection = saveStatus is SaveStatus.CheckingConnection
+    val connectionResult = saveStatus as? SaveStatus.ConnectionChecked
+    val isSaving = saveStatus is SaveStatus.Saving || isCheckingConnection
+    val isLastStep = isDeepSeekPreset || wizardStep == WIZARD_STEP_MODEL
     val handleBack = {
         if (!isSaving) {
-            if (wizardStep > 0) {
+            if (wizardStep > 0 && !isDeepSeekPreset) {
                 setupViewModel.previousWizardStep()
             } else {
                 setupViewModel.resetWizard()
+                setupViewModel.clearSaveStatus()
                 onBackAction()
             }
         }
@@ -109,99 +120,122 @@ fun SetupPlatformWizardScreen(
                     .fillMaxSize()
                     .imePadding()
             ) {
-                WizardProgressIndicator(
-                    currentStep = setupViewModel.wizardDisplayStep(),
-                    totalSteps = setupViewModel.wizardTotalSteps(),
-                    isLocalPlatform = selectedClientType == ClientType.LITERT_LM
-                )
+                if (!isDeepSeekPreset) {
+                    WizardProgressIndicator(
+                        currentStep = setupViewModel.wizardDisplayStep(),
+                        totalSteps = setupViewModel.wizardTotalSteps(),
+                        isLocalPlatform = selectedClientType == ClientType.LITERT_LM
+                    )
+                }
 
-                AnimatedContent(
-                    targetState = wizardStep,
-                    transitionSpec = {
-                        val direction = if (targetState > initialState) {
-                            AnimatedContentTransitionScope.SlideDirection.Start
-                        } else {
-                            AnimatedContentTransitionScope.SlideDirection.End
-                        }
-                        (
-                            slideIntoContainer(
-                                towards = direction,
-                                animationSpec = defaultSpatialSpec()
-                            ) + fadeIn(animationSpec = fastEffectsSpec())
-                            ) togetherWith
+                if (connectionResult != null) {
+                    DeepSeekConnectionResultStep(
+                        didRespond = connectionResult.didRespond,
+                        showFlashDefaults = connectionResult.showFlashDefaults,
+                        modifier = Modifier.weight(1f)
+                    )
+                } else {
+                    AnimatedContent(
+                        targetState = wizardStep,
+                        transitionSpec = {
+                            val direction = if (targetState > initialState) {
+                                AnimatedContentTransitionScope.SlideDirection.Start
+                            } else {
+                                AnimatedContentTransitionScope.SlideDirection.End
+                            }
                             (
-                                slideOutOfContainer(
+                                slideIntoContainer(
                                     towards = direction,
                                     animationSpec = defaultSpatialSpec()
-                                ) + fadeOut(animationSpec = fastEffectsSpec())
+                                ) + fadeIn(animationSpec = fastEffectsSpec())
+                                ) togetherWith
+                                (
+                                    slideOutOfContainer(
+                                        towards = direction,
+                                        animationSpec = defaultSpatialSpec()
+                                    ) + fadeOut(animationSpec = fastEffectsSpec())
+                                    )
+                        },
+                        label = "wizard_step_animation",
+                        modifier = Modifier.weight(1f)
+                    ) { step ->
+                        when (step) {
+                            WIZARD_STEP_BASICS -> {
+                                val currentPlatformName by setupViewModel.platformName.collectAsStateWithLifecycle()
+                                val currentApiUrl by setupViewModel.apiUrl.collectAsStateWithLifecycle()
+                                BasicsStep(
+                                    clientType = selectedClientType,
+                                    platformName = currentPlatformName,
+                                    onPlatformNameChange = setupViewModel::updatePlatformName,
+                                    apiUrl = currentApiUrl,
+                                    onApiUrlChange = setupViewModel::updateApiUrl,
+                                    isApiUrlVisible = selectedClientType != ClientType.LITERT_LM
                                 )
-                    },
-                    label = "wizard_step_animation",
-                    modifier = Modifier.weight(1f)
-                ) { step ->
-                    when (step) {
-                        WIZARD_STEP_BASICS -> {
-                            val currentPlatformName by setupViewModel.platformName.collectAsStateWithLifecycle()
-                            val currentApiUrl by setupViewModel.apiUrl.collectAsStateWithLifecycle()
-                            BasicsStep(
-                                clientType = selectedClientType,
-                                platformName = currentPlatformName,
-                                onPlatformNameChange = setupViewModel::updatePlatformName,
-                                apiUrl = currentApiUrl,
-                                onApiUrlChange = setupViewModel::updateApiUrl,
-                                isApiUrlVisible = selectedClientType != ClientType.LITERT_LM
-                            )
-                        }
+                            }
 
-                        WIZARD_STEP_API_KEY -> {
-                            val currentApiKey by setupViewModel.apiKey.collectAsStateWithLifecycle()
-                            ApiKeyStep(
-                                clientType = selectedClientType,
-                                apiKey = currentApiKey,
-                                onApiKeyChange = setupViewModel::updateApiKey
-                            )
-                        }
+                            WIZARD_STEP_API_KEY -> {
+                                val currentApiKey by setupViewModel.apiKey.collectAsStateWithLifecycle()
+                                ApiKeyStep(
+                                    clientType = selectedClientType,
+                                    isDeepSeekPreset = isDeepSeekPreset,
+                                    apiKey = currentApiKey,
+                                    onApiKeyChange = setupViewModel::updateApiKey,
+                                    enabled = !isSaving
+                                )
+                            }
 
-                        WIZARD_STEP_MODEL -> {
-                            val currentModel by setupViewModel.model.collectAsStateWithLifecycle()
-                            if (selectedClientType == ClientType.LITERT_LM) {
-                                LocalModelStep(
-                                    items = catalogModels,
-                                    selectedCatalogEntryId = currentModel,
-                                    checkingAccessEntryId = downloadState.checkingAccessEntryId,
-                                    showPendingActivationHint = isWaitingForDownload,
-                                    onModelSelected = { catalogEntryId ->
-                                        val entry = catalogModels.firstOrNull { it.entry.id == catalogEntryId }?.entry
-                                        if (entry != null) {
-                                            requestDownload(entry)
-                                        } else {
-                                            setupViewModel.selectLocalModel(catalogEntryId)
-                                        }
-                                    },
-                                    onNavigateToLocalModels = onNavigateToLocalModels
-                                )
-                            } else {
-                                ModelStep(
-                                    model = currentModel,
-                                    onModelChange = setupViewModel::updateModel
-                                )
+                            WIZARD_STEP_MODEL -> {
+                                val currentModel by setupViewModel.model.collectAsStateWithLifecycle()
+                                if (selectedClientType == ClientType.LITERT_LM) {
+                                    LocalModelStep(
+                                        items = catalogModels,
+                                        selectedCatalogEntryId = currentModel,
+                                        checkingAccessEntryId = downloadState.checkingAccessEntryId,
+                                        showPendingActivationHint = isWaitingForDownload,
+                                        onModelSelected = { catalogEntryId ->
+                                            val entry = catalogModels.firstOrNull { it.entry.id == catalogEntryId }?.entry
+                                            if (entry != null) {
+                                                requestDownload(entry)
+                                            } else {
+                                                setupViewModel.selectLocalModel(catalogEntryId)
+                                            }
+                                        },
+                                        onNavigateToLocalModels = onNavigateToLocalModels
+                                    )
+                                } else {
+                                    ModelStep(
+                                        model = currentModel,
+                                        onModelChange = setupViewModel::updateModel
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
                 WizardNavigationButton(
-                    canProceed = canProceed && saveStatus !is SaveStatus.Saving,
+                    canProceed = connectionResult != null || (canProceed && !isSaving),
                     onNext = {
-                        if (wizardStep == WIZARD_STEP_MODEL) {
-                            setupViewModel.savePlatform(onComplete)
+                        if (connectionResult != null) {
+                            val platformUid = connectionResult.platformUid
+                            setupViewModel.resetWizard()
+                            setupViewModel.clearSaveStatus()
+                            onDeepSeekSaved(platformUid)
+                        } else if (isLastStep) {
+                            setupViewModel.savePlatform(isInitialSetup = isInitialSetup) { platformUid ->
+                                if (isDeepSeekPreset) onDeepSeekSaved(platformUid) else onComplete()
+                            }
                         } else {
                             setupViewModel.nextWizardStep()
                         }
                     },
-                    isLastStep = wizardStep == WIZARD_STEP_MODEL,
+                    isLastStep = isLastStep,
                     isSaving = isSaving,
-                    errorMessage = (saveStatus as? SaveStatus.Error)?.message
+                    isCheckingConnection = isCheckingConnection,
+                    isConnectionResult = connectionResult != null,
+                    errorMessage = (saveStatus as? SaveStatus.Error)?.let { error ->
+                        if (isDeepSeekPreset) stringResource(R.string.deepseek_api_key_save_failed) else error.message
+                    }
                 )
             }
         }
@@ -219,6 +253,43 @@ fun SetupPlatformWizardScreen(
         onEnterAccessToken = setupViewModel::openAccessTokenDialog,
         onSaveAccessToken = setupViewModel::saveHuggingFaceAccessToken
     )
+}
+
+@Composable
+internal fun DeepSeekConnectionResultStep(
+    didRespond: Boolean,
+    showFlashDefaults: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = stringResource(
+                if (didRespond) R.string.deepseek_connection_ok else R.string.deepseek_connection_no_response
+            ),
+            style = MaterialTheme.typography.headlineSmall,
+            color = if (didRespond) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            }
+        )
+        if (didRespond && showFlashDefaults) {
+            Text(
+                text = stringResource(
+                    R.string.deepseek_connection_flash_defaults,
+                    stringResource(R.string.deepseek_model_flash)
+                ),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 }
 
 @Composable
@@ -384,10 +455,12 @@ private fun BasicsStep(
 }
 
 @Composable
-private fun ApiKeyStep(
+internal fun ApiKeyStep(
     clientType: ClientType?,
+    isDeepSeekPreset: Boolean,
     apiKey: String,
     onApiKeyChange: (String) -> Unit,
+    enabled: Boolean,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -398,7 +471,7 @@ private fun ApiKeyStep(
     ) {
         Text(
             modifier = Modifier.semantics { heading() },
-            text = stringResource(R.string.step_api_key),
+            text = stringResource(if (isDeepSeekPreset) R.string.deepseek_api_key else R.string.step_api_key),
             style = MaterialTheme.typography.headlineSmall
         )
 
@@ -429,9 +502,16 @@ private fun ApiKeyStep(
             placeholder = { Text(stringResource(R.string.api_key_hint)) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            enabled = enabled,
             visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
             supportingText = {
-                Text(stringResource(R.string.api_key_supporting))
+                if (isDeepSeekPreset) {
+                    val disclosure = stringResource(R.string.deepseek_key_storage_privacy)
+                    Text(AnnotatedString.fromHtml(disclosure))
+                } else {
+                    Text(stringResource(R.string.api_key_supporting))
+                }
             }
         )
 
@@ -548,6 +628,8 @@ private fun WizardNavigationButton(
     onNext: () -> Unit,
     isLastStep: Boolean,
     isSaving: Boolean = false,
+    isCheckingConnection: Boolean = false,
+    isConnectionResult: Boolean = false,
     errorMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
@@ -574,6 +656,8 @@ private fun WizardNavigationButton(
             onClick = onNext,
             text = stringResource(
                 when {
+                    isConnectionResult -> R.string.deepseek_connection_continue
+                    isCheckingConnection -> R.string.deepseek_connection_checking
                     isLastStep && isSaving -> R.string.saving
                     isLastStep -> R.string.finish
                     else -> R.string.next

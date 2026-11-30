@@ -5,12 +5,12 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatActivity
 import androidx.browser.auth.AuthTabIntent
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
@@ -35,7 +35,7 @@ import dev.chungjungsoo.gptmobile.presentation.ui.setting.ToolConnectionsViewMod
 import kotlinx.coroutines.flow.first
 
 @AndroidEntryPoint
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
 
     private val mainViewModel: MainViewModel by viewModels()
     private val themeViewModel: ThemeViewModel by viewModels()
@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
     private var isStartupRouteReady = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        isStartupRouteReady = savedInstanceState?.getBoolean(STARTUP_ROUTE_READY) == true
         installSplashScreen().apply {
             setKeepOnScreenCondition { !isThemeModeReady || !isStartupRouteReady }
         }
@@ -94,13 +95,18 @@ class MainActivity : ComponentActivity() {
                             onLaunchOAuth = ::launchOAuth
                         )
                         LaunchedEffect(navController) {
-                            navController.awaitStartupRoute()
+                            if (!isStartupRouteReady) navController.awaitStartupRoute()
                         }
                     }
                 }
             }
         }
         dispatchOAuthIntent(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STARTUP_ROUTE_READY, isStartupRouteReady)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -151,5 +157,9 @@ class MainActivity : ComponentActivity() {
             MainViewModel.SplashEvent.OpenHome -> {}
         }
         isStartupRouteReady = true
+    }
+
+    private companion object {
+        const val STARTUP_ROUTE_READY = "startup_route_ready"
     }
 }

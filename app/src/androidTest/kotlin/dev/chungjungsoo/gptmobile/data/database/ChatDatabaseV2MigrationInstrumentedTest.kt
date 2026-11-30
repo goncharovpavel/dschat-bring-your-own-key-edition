@@ -443,6 +443,94 @@ class ChatDatabaseV2MigrationInstrumentedTest {
         database.close()
     }
 
+    @Test
+    fun migrate12To13_preservesChatAndDefaultsWebSearchToOff() {
+        helper.createDatabase(FLASH_SEARCH_DATABASE, 12).use { database ->
+            database.execSQL(
+                "INSERT INTO chats_v2 (chat_id, title, enabled_platform, created_at, updated_at) " +
+                    "VALUES (1, 'Existing Flash chat', 'flash', 10, 11)"
+            )
+            database.execSQL(
+                """
+                INSERT INTO messages_v2 (
+                    message_id, chat_id, thoughts, content, attachments, revisions,
+                    active_revision_index, linked_message_id, platform_type, current_run_id, created_at
+                ) VALUES (1, 1, '', 'Question', '[]', '[]', -1, 0, NULL, NULL, 10),
+                         (2, 1, '', 'Existing answer', '[]', '[]', -1, 1, 'flash', 'run-1', 11)
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                INSERT INTO agent_runs (
+                    run_id, chat_id, user_message_id, assistant_message_id, profile_uid,
+                    provider_snapshot, model_snapshot, status, created_at
+                ) VALUES ('run-1', 1, 1, 2, 'flash', 'OPENAI', 'deepseek-flash', 'COMPLETED', 10)
+                """.trimIndent()
+            )
+        }
+
+        helper.runMigrationsAndValidate(
+            FLASH_SEARCH_DATABASE,
+            13,
+            true,
+            ChatDatabaseV2Migrations.MIGRATION_12_13
+        ).use { database ->
+            database.query("SELECT content, web_metadata FROM messages_v2 WHERE message_id = 2").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Existing answer", cursor.getString(0))
+                assertEquals("", cursor.getString(1))
+            }
+            database.query("SELECT web_search_enabled FROM agent_runs WHERE run_id = 'run-1'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+            }
+        }
+    }
+
+    @Test
+    fun migrate13To14_defaultsChatSearchOffAndPreservesRunSnapshots() {
+        helper.createDatabase(FLASH_SEARCH_PREFERENCE_DATABASE, 13).use { database ->
+            database.execSQL(
+                "INSERT INTO chats_v2 (chat_id, title, enabled_platform, created_at, updated_at) " +
+                    "VALUES (1, 'Existing Flash chat', 'flash', 10, 11)"
+            )
+            database.execSQL(
+                """
+                INSERT INTO messages_v2 (
+                    message_id, chat_id, thoughts, content, attachments, revisions,
+                    active_revision_index, linked_message_id, platform_type, current_run_id, created_at
+                ) VALUES (1, 1, '', 'Question', '[]', '[]', -1, 0, NULL, NULL, 10),
+                         (2, 1, '', 'Answer', '[]', '[]', -1, 1, 'flash', 'run-1', 11)
+                """.trimIndent()
+            )
+            database.execSQL(
+                """
+                INSERT INTO agent_runs (
+                    run_id, chat_id, user_message_id, assistant_message_id, profile_uid,
+                    provider_snapshot, model_snapshot, status, created_at, web_search_enabled
+                ) VALUES ('run-1', 1, 1, 2, 'flash', 'OPENAI', 'deepseek-flash', 'COMPLETED', 10, 1)
+                """.trimIndent()
+            )
+        }
+
+        helper.runMigrationsAndValidate(
+            FLASH_SEARCH_PREFERENCE_DATABASE,
+            14,
+            true,
+            ChatDatabaseV2Migrations.MIGRATION_13_14
+        ).use { database ->
+            database.query("SELECT title, web_search_enabled FROM chats_v2 WHERE chat_id = 1").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Existing Flash chat", cursor.getString(0))
+                assertEquals(0, cursor.getInt(1))
+            }
+            database.query("SELECT web_search_enabled FROM agent_runs WHERE run_id = 'run-1'").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(1, cursor.getInt(0))
+            }
+        }
+    }
+
     private fun assertCount(
         database: androidx.sqlite.db.SupportSQLiteDatabase,
         table: String,
@@ -461,5 +549,7 @@ class ChatDatabaseV2MigrationInstrumentedTest {
         const val TIMELINE_DATABASE = "agent-migration-timeline-test"
         const val BROKEN_VERSION_2_DATABASE = "agent-migration-broken-v2-test"
         const val COMPACTION_DATABASE = "compaction-migration-10-11-test"
+        const val FLASH_SEARCH_DATABASE = "flash-search-migration-12-13-test"
+        const val FLASH_SEARCH_PREFERENCE_DATABASE = "flash-search-preference-migration-13-14-test"
     }
 }

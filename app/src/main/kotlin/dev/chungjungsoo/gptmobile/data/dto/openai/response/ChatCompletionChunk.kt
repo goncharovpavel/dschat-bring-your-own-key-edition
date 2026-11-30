@@ -1,7 +1,11 @@
 package dev.chungjungsoo.gptmobile.data.dto.openai.response
 
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNames
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 
 @Serializable
 data class ChatCompletionChunk(
@@ -33,12 +37,16 @@ data class Choice(
     val index: Int,
 
     @SerialName("delta")
-    val delta: Delta,
+    val delta: Delta = Delta(),
 
     @SerialName("finish_reason")
-    val finishReason: String? = null
+    val finishReason: String? = null,
+
+    @SerialName("server_tool_event")
+    val serverToolEvent: JsonObject? = null
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class Delta(
     @SerialName("role")
@@ -48,10 +56,17 @@ data class Delta(
     val content: String? = null,
 
     @SerialName("reasoning")
+    @JsonNames("reasoning_content")
     val reasoning: String? = null,
 
     @SerialName("tool_calls")
-    val toolCalls: List<ChatToolCallDelta>? = null
+    val toolCalls: List<ChatToolCallDelta>? = null,
+
+    @SerialName("server_tool_calls")
+    val serverToolCalls: JsonArray? = null,
+
+    @SerialName("annotations")
+    val annotations: JsonArray? = null
 )
 
 @Serializable
@@ -99,7 +114,25 @@ data class ChatCompletionUsage(
     val totalTokens: Int? = null,
 
     @SerialName("prompt_tokens_details")
-    val promptTokensDetails: PromptTokensDetails? = null
+    val promptTokensDetails: PromptTokensDetails? = null,
+
+    @SerialName("prompt_cache_hit_tokens")
+    val promptCacheHitTokens: Int? = null,
+
+    @SerialName("prompt_cache_miss_tokens")
+    val promptCacheMissTokens: Int? = null,
+
+    @SerialName("completion_tokens_details")
+    val completionTokensDetails: CompletionTokensDetails? = null
+)
+
+@Serializable
+data class CompletionTokensDetails(
+    @SerialName("reasoning_tokens")
+    val reasoningTokens: Int? = null,
+
+    @SerialName("safety_tokens")
+    val safetyTokens: Int? = null
 )
 
 @Serializable

@@ -12,6 +12,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -20,6 +22,7 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.ClipEntry
@@ -35,6 +38,15 @@ import dev.chungjungsoo.gptmobile.presentation.common.SettingItem
 import dev.chungjungsoo.gptmobile.presentation.common.SettingsSection
 import kotlinx.coroutines.launch
 
+private const val SOURCE_URL = "https://github.com/goncharovpavel/simple-byok-chat"
+private const val ISSUES_URL = "https://github.com/goncharovpavel/simple-byok-chat/issues"
+private const val FEEDBACK_URL = "https://t.me/pavel_goncharov"
+private const val ORIGINAL_PROJECT_URL = "https://github.com/Taewan-P/gpt_mobile"
+
+// Add this app's listing URLs after publication; an empty value keeps each store hidden.
+private const val F_DROID_LISTING_URL = ""
+private const val GOOGLE_PLAY_LISTING_URL = ""
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(
@@ -44,14 +56,10 @@ fun AboutScreen(
     val scrollState = rememberScrollState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val context = LocalContext.current
-    val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+    val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName?.takeIf { it.isNotBlank() }
+    val versionLabel = stringResource(R.string.about_version)
     val clipboardManager = LocalClipboard.current
     val uriHandler = LocalUriHandler.current
-    val githubLink = stringResource(R.string.github_link)
-    val fdroidLink = stringResource(R.string.f_droid_link)
-    val googlePlayLink = stringResource(R.string.play_store_link)
-    val bugReportLink = stringResource(R.string.bug_report_link)
-    val feedbackLink = stringResource(R.string.feedback_link)
     val scope = rememberCoroutineScope()
 
     Scaffold(
@@ -72,18 +80,35 @@ fun AboutScreen(
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
             SettingsSection(title = stringResource(R.string.app_identity)) {
-                SettingItem(
-                    title = stringResource(R.string.app_name),
-                    description = "v$version",
-                    onItemClick = { scope.launch { clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText("v$version", "v$version"))) } },
-                    showTrailingIcon = false,
-                    showLeadingIcon = true,
-                    leadingIcon = {
+                ListItem(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    headlineContent = { Text(stringResource(R.string.fork_app_name)) },
+                    supportingContent = { Text(stringResource(R.string.about_edition)) },
+                    leadingContent = {
                         Icon(
                             ImageVector.vectorResource(id = R.drawable.ic_info),
                             contentDescription = null
                         )
-                    }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent)
+                )
+                SettingItem(
+                    title = versionLabel,
+                    description = if (version != null) {
+                        stringResource(R.string.about_version_copy, version)
+                    } else {
+                        stringResource(R.string.about_version_unavailable)
+                    },
+                    enabled = version != null,
+                    onItemClick = {
+                        if (version != null) {
+                            scope.launch {
+                                clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText(versionLabel, version)))
+                            }
+                        }
+                    },
+                    showTrailingIcon = false,
+                    showLeadingIcon = false
                 )
             }
             SettingsSection(title = stringResource(R.string.legal)) {
@@ -103,8 +128,8 @@ fun AboutScreen(
             }
             SettingsSection(title = stringResource(R.string.project_links)) {
                 SettingItem(
-                    title = stringResource(R.string.github),
-                    onItemClick = { uriHandler.openUri(githubLink) },
+                    title = stringResource(R.string.about_source_code),
+                    onItemClick = { uriHandler.openUri(SOURCE_URL) },
                     showTrailingIcon = true,
                     showLeadingIcon = true,
                     leadingIcon = {
@@ -114,26 +139,42 @@ fun AboutScreen(
                         )
                     }
                 )
+                F_DROID_LISTING_URL.takeIf { it.isNotBlank() }?.let { listingUrl ->
+                    SettingItem(
+                        title = stringResource(R.string.f_droid),
+                        onItemClick = { uriHandler.openUri(listingUrl) },
+                        showTrailingIcon = true,
+                        showLeadingIcon = true,
+                        leadingIcon = {
+                            Icon(
+                                ImageVector.vectorResource(id = R.drawable.ic_f_droid),
+                                contentDescription = null
+                            )
+                        }
+                    )
+                }
+                GOOGLE_PLAY_LISTING_URL.takeIf { it.isNotBlank() }?.let { listingUrl ->
+                    SettingItem(
+                        title = stringResource(R.string.play_store),
+                        onItemClick = { uriHandler.openUri(listingUrl) },
+                        showTrailingIcon = true,
+                        showLeadingIcon = true,
+                        leadingIcon = {
+                            Icon(
+                                ImageVector.vectorResource(id = R.drawable.ic_play_store),
+                                contentDescription = null
+                            )
+                        }
+                    )
+                }
                 SettingItem(
-                    title = stringResource(R.string.f_droid),
-                    onItemClick = { uriHandler.openUri(fdroidLink) },
+                    title = stringResource(R.string.about_original_project),
+                    onItemClick = { uriHandler.openUri(ORIGINAL_PROJECT_URL) },
                     showTrailingIcon = true,
                     showLeadingIcon = true,
                     leadingIcon = {
                         Icon(
-                            ImageVector.vectorResource(id = R.drawable.ic_f_droid),
-                            contentDescription = null
-                        )
-                    }
-                )
-                SettingItem(
-                    title = stringResource(R.string.play_store),
-                    onItemClick = { uriHandler.openUri(googlePlayLink) },
-                    showTrailingIcon = true,
-                    showLeadingIcon = true,
-                    leadingIcon = {
-                        Icon(
-                            ImageVector.vectorResource(id = R.drawable.ic_play_store),
+                            ImageVector.vectorResource(id = R.drawable.ic_github),
                             contentDescription = null
                         )
                     }
@@ -143,7 +184,7 @@ fun AboutScreen(
                 SettingItem(
                     title = stringResource(R.string.bug_report),
                     description = stringResource(R.string.bug_report_description),
-                    onItemClick = { uriHandler.openUri(bugReportLink) },
+                    onItemClick = { uriHandler.openUri(ISSUES_URL) },
                     showTrailingIcon = true,
                     showLeadingIcon = true,
                     leadingIcon = {
@@ -154,9 +195,9 @@ fun AboutScreen(
                     }
                 )
                 SettingItem(
-                    title = stringResource(R.string.feedback),
-                    description = stringResource(R.string.feedback_description),
-                    onItemClick = { uriHandler.openUri(feedbackLink) },
+                    title = stringResource(R.string.about_feedback),
+                    description = stringResource(R.string.about_feedback_description),
+                    onItemClick = { uriHandler.openUri(FEEDBACK_URL) },
                     showTrailingIcon = true,
                     showLeadingIcon = true,
                     leadingIcon = {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="deepseek_balance_title">Баланс DeepSeek</string>
+    <string name="deepseek_balance_no_data">Нет данных</string>
+    <string name="deepseek_balance_refresh">Обновить баланс</string>
+    <string name="deepseek_balance_refreshing">Обновление…</string>
+    <string name="deepseek_balance_no_key">Сначала добавьте API-ключ DeepSeek.</string>
+    <string name="deepseek_balance_request_error">Не удалось обновить баланс. Попробуйте ещё раз.</string>
+    <string name="deepseek_balance_save_error">Баланс обновлён, но его не удалось сохранить на устройстве.</string>
+</resources>

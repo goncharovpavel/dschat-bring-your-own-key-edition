@@ -1,9 +1,12 @@
 package dev.chungjungsoo.gptmobile.data.agent.provider
 
+import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.agent.AgentProviderSession
 import dev.chungjungsoo.gptmobile.data.agent.AgentToolDefinition
 import dev.chungjungsoo.gptmobile.data.agent.AgentToolExchange
 import dev.chungjungsoo.gptmobile.data.agent.ProviderEvent
+import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunTerminalError
+import dev.chungjungsoo.gptmobile.data.database.entity.WebMetadata
 import dev.chungjungsoo.gptmobile.data.agent.ToolResultContent
 import dev.chungjungsoo.gptmobile.data.context.ConversationTurn
 import dev.chungjungsoo.gptmobile.data.context.ModelCapacityResolver
@@ -36,6 +39,7 @@ import dev.chungjungsoo.gptmobile.data.dto.groq.request.GroqChatCompletionReques
 import dev.chungjungsoo.gptmobile.data.dto.openai.common.Role as OpenAIRole
 import dev.chungjungsoo.gptmobile.data.dto.openai.common.TextContent as OpenAITextContent
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ChatCompletionRequest
+import dev.chungjungsoo.gptmobile.data.dto.openai.request.ChatCompletionThinking
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ChatFunction
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ChatFunctionTool
 import dev.chungjungsoo.gptmobile.data.dto.openai.request.ChatMessage
@@ -54,6 +58,7 @@ import dev.chungjungsoo.gptmobile.data.dto.openai.response.ResponseCreatedEvent
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.ResponseFailedEvent
 import dev.chungjungsoo.gptmobile.data.dto.openai.response.ResponseInProgressEvent
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 import dev.chungjungsoo.gptmobile.data.model.GeminiSafetySettings
 import dev.chungjungsoo.gptmobile.data.network.AnthropicAPI
 import dev.chungjungsoo.gptmobile.data.network.GoogleAPI
@@ -64,11 +69,14 @@ import dev.chungjungsoo.gptmobile.data.repository.GroqReasoningParser
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 
@@ -168,9 +176,33 @@ class OpenAICompatibleAdapter @Inject constructor(
     private val groqAPI: GroqAPI,
     private val attachmentEncoder: ProviderAttachmentEncoder
 ) {
-    suspend fun openSession(turns: List<ConversationTurn>, platform: PlatformV2): AgentProviderSession {
-        val initialMessages = attachmentEncoder.openAIChatMessages(turns, platform.systemPrompt)
-        val config = ProviderRequestConfig(platform.apiUrl, platform.token)
+    suspend fun openSession(
+        turns: List<ConversationTurn>,
+        platform: PlatformV2,
+        requestRunId: String? = null,
+        deepSeekEffort: DeepSeekReasoningEffort? = null,
+        webSearchEnabled: Boolean = false
+    ): AgentProviderSession {
+        val isDeepSeek = ModelConstants.isDeepSeekEndpoint(platform.apiUrl)
+        val isFlash = isDeepSeek && platform.model == ModelConstants.DEEPSEEK_DEFAULT_MODEL
+        require(!webSearchEnabled || isFlash) { "Web search requires DeepSeek Flash." }
+        val initialMessages = attachmentEncoder.openAIChatMessages(
+            turns, platform.systemPrompt,
+            includeImages = !isDeepSeek || isFlash,
+            deepSeekVision = isDeepSeek,
+            includeServerToolCalls = isFlash
+        )
+        val effort = if (isDeepSeek) {
+            deepSeekEffort ?: if (platform.reasoning) DeepSeekReasoningEffort.HIGH else DeepSeekReasoningEffort.OFF
+        } else {
+            null
+        }
+        val config = ProviderRequestConfig(
+            apiUrl = platform.apiUrl,
+            token = platform.token,
+            chatId = turns.firstOrNull()?.userMessage?.chatId?.takeIf { it > 0 },
+            requestRunId = requestRunId
+        )
         return object : AgentProviderSession {
             override fun streamRound(
                 tools: List<AgentToolDefinition>,
@@ -180,7 +212,7 @@ class OpenAICompatibleAdapter @Inject constructor(
                 val requestTools = tools.takeIf { it.isNotEmpty() }?.map { definition ->
                     ChatFunctionTool(definition.name, definition.description, definition.inputSchema)
                 }
-                if (platform.compatibleType == ClientType.GROQ) {
+                if (!isDeepSeek && platform.compatibleType == ClientType.GROQ) {
                     val request = createGroqChatCompletionRequest(messages, platform).copy(tools = requestTools)
                     val assembler = ChatCompletionsEventAssembler()
                     val reasoningParser = GroqReasoningParser()
@@ -226,34 +258,66 @@ class OpenAICompatibleAdapter @Inject constructor(
                 val request = ChatCompletionRequest(
                     model = platform.model,
                     messages = messages,
-                    stream = platform.stream,
+                    stream = isDeepSeek || platform.stream,
                     temperature = platform.temperature,
                     topP = platform.topP,
                     maxTokens = resolvedOutputTokenCap(platform, tools.isNotEmpty()),
-                    tools = requestTools
+                    tools = if (webSearchEnabled) listOf(ChatFunctionTool(type = "deepseek_web_search")) else requestTools,
+                    reasoningEffort = effort?.wireEffort,
+                    thinking = effort?.let {
+                        ChatCompletionThinking(type = if (it == DeepSeekReasoningEffort.OFF) "disabled" else "enabled")
+                    }
                 )
                 val assembler = ChatCompletionsEventAssembler()
                 var failed = false
                 var usage: ProviderEvent.Usage? = null
+                val activeCalls = mutableSetOf<String>()
+                var finishError: String? = null
                 openAIAPI.streamChatCompletion(request, platform.timeout, config).collect { chunk ->
+                    chunk.usage.toProviderUsage()?.let { usage = it }
                     chunk.error?.let { error ->
                         failed = true
+                        usage?.let { emit(it) }
+                        usage = null
                         emit(ProviderEvent.Failed(error.message))
                     } ?: run {
-                        chunk.usage.toProviderUsage()?.let { usage = it }
                         chunk.choices.orEmpty().forEach { choice ->
+                            choice.serverToolEvent?.takeIf { isFlash }?.let { event ->
+                                val type = (event["type"] as? JsonPrimitive)?.contentOrNull
+                                val key = "${event["step"]}:${(event["call"] as? JsonObject)?.get("index") ?: event["call"]}"
+                                if (type == "call_started") { activeCalls.add(key); emit(ProviderEvent.WebSearchState(true)) }
+                                if (type == "call_completed") {
+                                    activeCalls.remove(key)
+                                    if (activeCalls.isEmpty()) emit(ProviderEvent.WebSearchState(false))
+                                    val call = event["call"] as? JsonObject
+                                    if ((call?.get("status") as? JsonPrimitive)?.contentOrNull == "failed") {
+                                        emit(ProviderEvent.WebSearchFailed)
+                                    }
+                                }
+                            }
+                            if (isFlash && (choice.delta.serverToolCalls != null || choice.delta.annotations != null)) {
+                                emit(ProviderEvent.WebMetadata(Json.encodeToString(WebMetadata(choice.delta.annotations, choice.delta.serverToolCalls))))
+                                emit(ProviderEvent.WebSearchState(false))
+                            }
                             assembler.accept(
                                 content = choice.delta.content,
                                 reasoning = choice.delta.reasoning,
                                 toolCalls = choice.delta.toolCalls,
                                 finishReason = choice.finishReason
                             ).forEach { emit(it) }
+                            if (isDeepSeek) {
+                                finishError = when (choice.finishReason) {
+                                    "length" -> AgentRunTerminalError.DEEPSEEK_OUTPUT_LIMIT
+                                    "content_filter" -> AgentRunTerminalError.DEEPSEEK_CONTENT_FILTER
+                                    else -> finishError
+                                }
+                            }
                         }
                     }
                 }
                 if (!failed) {
                     usage?.let { emit(it) }
-                    emit(ProviderEvent.Completed)
+                    if (finishError != null) emit(ProviderEvent.Failed(finishError!!)) else emit(ProviderEvent.Completed)
                 }
             }
         }
@@ -495,6 +559,8 @@ private fun dev.chungjungsoo.gptmobile.data.dto.ApiState.toProviderEvent(): Prov
     is dev.chungjungsoo.gptmobile.data.dto.ApiState.Thinking -> ProviderEvent.ThinkingDelta(thinkingChunk)
     is dev.chungjungsoo.gptmobile.data.dto.ApiState.Notice -> null
     is dev.chungjungsoo.gptmobile.data.dto.ApiState.Compaction -> null
+    is dev.chungjungsoo.gptmobile.data.dto.ApiState.WebSearchState -> null
+    is dev.chungjungsoo.gptmobile.data.dto.ApiState.WebMetadata -> null
     is dev.chungjungsoo.gptmobile.data.dto.ApiState.Loading -> null
     is dev.chungjungsoo.gptmobile.data.dto.ApiState.Done -> null
     is dev.chungjungsoo.gptmobile.data.dto.ApiState.ToolCall -> null

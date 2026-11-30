@@ -35,7 +35,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.chungjungsoo.gptmobile.R
@@ -94,6 +93,13 @@ fun ThinkingBlock(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
             )
+            if (isLoading && !isExpanded) {
+                Text(
+                    text = "●",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+            }
             Icon(
                 imageVector = Icons.Rounded.KeyboardArrowDown,
                 contentDescription = null,
@@ -118,7 +124,7 @@ fun ThinkingBlock(
                         .fillMaxWidth()
                         .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                 )
-                if (isLoading) {
+                if (isLoading && isExpanded) {
                     Text(
                         text = "●",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -126,19 +132,6 @@ fun ThinkingBlock(
                     )
                 }
             }
-        }
-
-        if (!isExpanded && thoughts.isNotBlank()) {
-            val preview = thoughts.take(100).replace("\n", " ") +
-                if (thoughts.length > 100) "..." else ""
-            Text(
-                text = if (isLoading) preview + "●" else preview,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-            )
         }
     }
 }

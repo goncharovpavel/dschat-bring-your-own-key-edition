@@ -23,6 +23,7 @@ import dev.chungjungsoo.gptmobile.data.context.anthropicThinkingPolicy
 import dev.chungjungsoo.gptmobile.data.context.outputReserveTokens
 import dev.chungjungsoo.gptmobile.data.context.resolvedOutputTokenCap
 import dev.chungjungsoo.gptmobile.data.database.entity.MessageV2
+import dev.chungjungsoo.gptmobile.data.database.entity.effectiveWebSources
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
 import dev.chungjungsoo.gptmobile.data.dto.anthropic.common.CompactionContent
 import dev.chungjungsoo.gptmobile.data.dto.anthropic.common.MessageRole
@@ -364,7 +365,7 @@ class ProviderAdaptersTest {
             listOf(ProviderEvent.TextDelta("done"), ProviderEvent.Completed),
             session.streamRound(listOf(definition), listOf(AgentToolExchange(listOf(call), listOf(result)))).toList()
         )
-        assertEquals("weather", groq.requests.first().tools!!.single().function.name)
+        assertEquals("weather", requireNotNull(groq.requests.first().tools!!.single().function).name)
         val continuation = groq.requests.last().messages.takeLast(2)
         assertEquals("call_exact", continuation[0].toolCalls!!.single().id)
         assertEquals("call_exact", continuation[1].toolCallId)
@@ -1180,6 +1181,53 @@ class ProviderAdaptersTest {
             listOf(ProviderEvent.Usage(16, 4), ProviderEvent.Completed),
             events
         )
+    }
+
+    @Test
+    fun `deepseek search preserves progress sources history and usage`() = runBlocking {
+        val chunks = listOf(
+            """{"choices":[{"index":0,"delta":{},"server_tool_event":{"type":"call_started","step":0,"call":{"index":0}}}]}""",
+            """{"choices":[{"index":0,"delta":{"content":"Result"},"server_tool_event":{"type":"call_completed","step":0,"call":{"index":0,"status":"completed"}}}]}""",
+            """{"choices":[{"index":0,"delta":{"server_tool_calls":[{"index":0,"calls":[{"id":"srv","signature":"opaque"}]}],"annotations":[{"type":"url_citation","url_citation":{"url":"https://example.com/a","title":"Source"}},{"type":"url_citation","url_citation":{"url":"https://example.com/a","title":"Duplicate"}}]},"finish_reason":"stop"}]}""",
+            """{"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":4}}"""
+        ).map { NetworkClient.openAIJson.decodeFromString<ChatCompletionChunk>(it) }
+        val api = FakeOpenAIAPI(chatRounds = ArrayDeque(listOf(flowOf(*chunks.toTypedArray()), flowOf(*chunks.toTypedArray()), flowOf(*chunks.toTypedArray()))))
+        val adapter = OpenAICompatibleAdapter(api, FakeGroqAPI(), attachmentEncoder())
+        val flash = platform(ClientType.CUSTOM).copy(apiUrl = ModelConstants.DEEPSEEK_API_URL, model = ModelConstants.DEEPSEEK_DEFAULT_MODEL)
+        val events = adapter.openSession(turns(), flash, webSearchEnabled = true).streamRound(emptyList(), emptyList()).toList()
+        assertTrue(events.contains(ProviderEvent.WebSearchState(true)))
+        assertTrue(events.contains(ProviderEvent.WebSearchState(false)))
+        assertTrue(events.contains(ProviderEvent.Usage(20, 4)))
+        val metadata = events.filterIsInstance<ProviderEvent.WebMetadata>().single().json
+        val reply = MessageV2(content = "Result", platformType = "profile", webMetadata = metadata)
+        assertEquals(listOf(dev.chungjungsoo.gptmobile.data.database.entity.WebSource("Source", "https://example.com/a")), reply.effectiveWebSources())
+        val historical = reply.copy(
+            webMetadata = "",
+            activeRevisionIndex = 0,
+            revisions = listOf(dev.chungjungsoo.gptmobile.data.database.entity.AssistantRevision("Result", createdAt = 1, webMetadata = metadata))
+        )
+        assertEquals(reply.effectiveWebSources(), historical.effectiveWebSources())
+        val history = listOf(ConversationTurn(MessageV2(content = "hello", platformType = null), reply, false)) + turns()
+        adapter.openSession(history, flash).streamRound(emptyList(), emptyList()).toList()
+        adapter.openSession(history, flash.copy(model = ModelConstants.DEEPSEEK_PRO_MODEL)).streamRound(emptyList(), emptyList()).toList()
+        val first = requestJson(api.chatRequests[0])
+        assertEquals("deepseek_web_search", first["tools"]!!.jsonArray.single().jsonObject["type"]!!.jsonPrimitive.content)
+        assertNull(first["tools"]!!.jsonArray.single().jsonObject["function"])
+        assertNull(requestJson(api.chatRequests[1])["tools"])
+        assertEquals("opaque", requestJson(api.chatRequests[1])["messages"]!!.jsonArray[1].jsonObject["server_tool_calls"]!!.jsonArray[0].jsonObject["calls"]!!.jsonArray[0].jsonObject["signature"]!!.jsonPrimitive.content)
+        assertNull(requestJson(api.chatRequests[2])["messages"]!!.jsonArray[1].jsonObject["server_tool_calls"])
+    }
+
+    @Test
+    fun `deepseek stream failure emits usage before failure`() = runBlocking {
+        val chunks = listOf(
+            """{"choices":[{"index":0,"delta":{"content":"partial"}}]}""",
+            """{"error":{"message":"failed"},"usage":{"prompt_tokens":12,"completion_tokens":3}}"""
+        ).map { NetworkClient.openAIJson.decodeFromString<ChatCompletionChunk>(it) }
+        val api = FakeOpenAIAPI(chatRounds = ArrayDeque(listOf(flowOf(*chunks.toTypedArray()))))
+        val flash = platform(ClientType.CUSTOM).copy(apiUrl = ModelConstants.DEEPSEEK_API_URL, model = ModelConstants.DEEPSEEK_DEFAULT_MODEL)
+        val events = OpenAICompatibleAdapter(api, FakeGroqAPI(), attachmentEncoder()).openSession(turns(), flash, webSearchEnabled = true).streamRound(emptyList(), emptyList()).toList()
+        assertEquals(listOf(ProviderEvent.TextDelta("partial"), ProviderEvent.Usage(12, 3), ProviderEvent.Failed("failed")), events)
     }
 
     private fun turns() = listOf(

@@ -49,7 +49,19 @@ class NetworkClient @Inject constructor(
         }
     }
 
+    // Used for credential checks that must never forward authorization to a redirect target.
+    private val directClient by lazy {
+        HttpClient(httpEngine) {
+            expectSuccess = false
+            followRedirects = false
+            install(HttpRequestRetry) { noRetry() }
+            install(HttpTimeout)
+        }
+    }
+
     operator fun invoke(): HttpClient = client
+
+    fun withoutRedirects(): HttpClient = directClient
 
     companion object {
         // Default JSON config (used for most APIs)
