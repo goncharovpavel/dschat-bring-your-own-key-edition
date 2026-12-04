@@ -52,6 +52,8 @@
     <string name="deepseek_connection_no_response">The model did not respond. Check your API key.</string>
     <string name="deepseek_error_api_key_rejected">DeepSeek rejected the API key.</string>
     <string name="deepseek_error_output_limit">The response reached its output limit.</string>
+    <string name="deepseek_output_limit_before_answer">The model reached its output limit before starting the answer</string>
+    <string name="deepseek_output_limit_partial_answer">[Response incomplete: output limit reached.]</string>
     <string name="deepseek_error_content_filter">The response was blocked by the provider.</string>
     <string name="deepseek_error_stream_interrupted">The DeepSeek response stream ended before completion.</string>
     <string name="assistant_error_message">Error: %1$s</string>
@@ -622,7 +624,7 @@
     <string name="local_network_check_failed">Could not check MCP network access. Local network permission will be requested as a precaution.</string>
     <string name="chat_context_title">Conversation context</string>
     <string name="chat_context_window">Context window (tokens)</string>
-    <string name="deepseek_context_range">Leave blank for automatic, or enter %1$d–%2$d tokens.</string>
+    <string name="deepseek_context_range">Each request includes the most recent messages that fit in the context window. The rest stay in the chat.\n\nEnter between %1$s and %2$s tokens. Leave blank to use the maximum context window.</string>
     <string name="deepseek_context_input_too_large">This message exceeds the context budget. Increase the budget or shorten the message.</string>
     <string name="deepseek_tool_context_overflow">Tool results exceed the context budget. Increase the budget and retry.</string>
     <string name="deepseek_context_boundary">Sent history starts here</string>
@@ -668,4 +670,5 @@
     <string name="deepseek_reply_requested_model">Requested model: %1$s</string>
     <string name="deepseek_reply_response_model">Model reported by API: %1$s</string>
     <string name="deepseek_reply_requested_effort">Requested reasoning effort: %1$s</string>
+    <string name="generating_response">Generating response</string>
 </resources>

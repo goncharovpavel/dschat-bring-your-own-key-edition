@@ -123,7 +123,7 @@ private class MigrationChatRepository(
     override suspend fun compactNow(chatId: Int, platform: PlatformV2): CompactionResult = error("unused")
     override suspend fun saveDeepSeekContextWindow(chatId: Int, tokens: Int?) = error("unused")
     override suspend fun saveDeepSeekReasoningEffort(chatId: Int, effort: DeepSeekReasoningEffort) = Unit
-    override suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2, contextWindowTokens: Int?): CompactionResult? = error("unused")
+    override suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2, contextWindowTokens: Int?, deepSeekEffort: DeepSeekReasoningEffort?): CompactionResult? = error("unused")
     override suspend fun completeChat(userMessages: List<MessageV2>, assistantMessages: List<List<MessageV2>>, platform: PlatformV2, runId: String, deepSeekEffort: DeepSeekReasoningEffort?, webSearchEnabled: Boolean): Flow<ApiState> = error("unused")
     override fun observeMessagesV2(chatId: Int): Flow<List<MessageV2>> = error("unused")
     override fun observeAgentRuns(chatId: Int): Flow<List<AgentRun>> = error("unused")

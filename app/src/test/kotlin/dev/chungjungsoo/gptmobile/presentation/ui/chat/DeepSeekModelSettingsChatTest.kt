@@ -115,5 +115,7 @@ class DeepSeekModelSettingsChatTest {
         assertEquals(DeepSeekReasoningEffort.OFF, effectiveDeepSeekEffort(platform, savedChatEffort, disabled))
         assertEquals(savedChatEffort, effectiveDeepSeekEffort(platform, savedChatEffort, enabledAgain))
         assertEquals(savedChatEffort, effectiveDeepSeekEffort(platform.copy(model = pro), savedChatEffort, disabled))
+        assertEquals(DeepSeekReasoningEffort.HIGH, effectiveDeepSeekEffort(platform, null, inherited))
+        assertEquals(DeepSeekReasoningEffort.OFF, effectiveDeepSeekEffort(platform.copy(reasoning = false), null, inherited))
     }
 }

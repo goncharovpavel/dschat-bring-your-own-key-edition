@@ -4,6 +4,7 @@ import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
 import dev.chungjungsoo.gptmobile.data.dto.anthropic.request.ThinkingConfig
 import dev.chungjungsoo.gptmobile.data.model.ClientType
+import dev.chungjungsoo.gptmobile.data.model.DeepSeekReasoningEffort
 
 object OutputTokenBudget {
     const val DEFAULT_HOSTED_OUTPUT_TOKENS = 4_096
@@ -66,11 +67,14 @@ fun anthropicThinkingPolicy(
     )
 }
 
-fun resolvedOutputTokenCap(platform: PlatformV2, hasTools: Boolean = false): Int? {
+fun resolvedOutputTokenCap(
+    platform: PlatformV2,
+    hasTools: Boolean = false,
+    deepSeekEffort: DeepSeekReasoningEffort? = null
+): Int? {
     if (platform.compatibleType == ClientType.LITERT_LM) return null
     if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
-        return OutputTokenBudget.hostedOutputCap(platform)
-            ?.coerceAtMost(DeepSeekContext.MAX_OUTPUT_TOKENS) ?: OutputTokenBudget.DEFAULT_HOSTED_OUTPUT_TOKENS
+        return DeepSeekContext.desiredOutputTokens(platform, deepSeekEffort)
     }
     return when (platform.compatibleType) {
         ClientType.ANTHROPIC -> {
@@ -91,7 +95,11 @@ fun resolvedOutputTokenCap(platform: PlatformV2, hasTools: Boolean = false): Int
     }
 }
 
-fun outputReserveTokens(platform: PlatformV2, hasTools: Boolean = false): Int {
+fun outputReserveTokens(
+    platform: PlatformV2,
+    hasTools: Boolean = false,
+    deepSeekEffort: DeepSeekReasoningEffort? = null
+): Int {
     if (platform.compatibleType == ClientType.LITERT_LM) return OutputTokenBudget.LOCAL_OUTPUT_RESERVE
-    return resolvedOutputTokenCap(platform, hasTools) ?: OutputTokenBudget.DEFAULT_HOSTED_OUTPUT_TOKENS
+    return resolvedOutputTokenCap(platform, hasTools, deepSeekEffort) ?: OutputTokenBudget.DEFAULT_HOSTED_OUTPUT_TOKENS
 }

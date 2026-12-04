@@ -9,6 +9,7 @@ import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunTerminalError
 import dev.chungjungsoo.gptmobile.data.database.entity.WebMetadata
 import dev.chungjungsoo.gptmobile.data.agent.ToolResultContent
 import dev.chungjungsoo.gptmobile.data.context.ConversationTurn
+import dev.chungjungsoo.gptmobile.data.context.DeepSeekContext
 import dev.chungjungsoo.gptmobile.data.context.ModelCapacityResolver
 import dev.chungjungsoo.gptmobile.data.context.OutputTokenBudget
 import dev.chungjungsoo.gptmobile.data.context.PreparedContext
@@ -181,7 +182,8 @@ class OpenAICompatibleAdapter @Inject constructor(
         platform: PlatformV2,
         requestRunId: String? = null,
         deepSeekEffort: DeepSeekReasoningEffort? = null,
-        webSearchEnabled: Boolean = false
+        webSearchEnabled: Boolean = false,
+        deepSeekOutputTokens: Int? = null
     ): AgentProviderSession {
         val isDeepSeek = ModelConstants.isDeepSeekEndpoint(platform.apiUrl)
         val isFlash = isDeepSeek && platform.model == ModelConstants.DEEPSEEK_DEFAULT_MODEL
@@ -193,7 +195,7 @@ class OpenAICompatibleAdapter @Inject constructor(
             includeServerToolCalls = isFlash
         )
         val effort = if (isDeepSeek) {
-            deepSeekEffort ?: if (platform.reasoning) DeepSeekReasoningEffort.HIGH else DeepSeekReasoningEffort.OFF
+            DeepSeekContext.resolveEffort(platform, deepSeekEffort)
         } else {
             null
         }
@@ -261,7 +263,11 @@ class OpenAICompatibleAdapter @Inject constructor(
                     stream = isDeepSeek || platform.stream,
                     temperature = platform.temperature,
                     topP = platform.topP,
-                    maxTokens = resolvedOutputTokenCap(platform, tools.isNotEmpty()),
+                    maxTokens = if (isDeepSeek) {
+                        deepSeekOutputTokens ?: resolvedOutputTokenCap(platform, tools.isNotEmpty(), effort)
+                    } else {
+                        resolvedOutputTokenCap(platform, tools.isNotEmpty())
+                    },
                     tools = if (webSearchEnabled) listOf(ChatFunctionTool(type = "deepseek_web_search")) else requestTools,
                     reasoningEffort = effort?.wireEffort,
                     thinking = effort?.let {

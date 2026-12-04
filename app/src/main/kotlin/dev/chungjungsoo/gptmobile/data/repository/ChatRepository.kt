@@ -57,5 +57,10 @@ interface ChatRepository {
     suspend fun saveDeepSeekContextWindow(chatId: Int, tokens: Int?)
     suspend fun saveDeepSeekReasoningEffort(chatId: Int, effort: DeepSeekReasoningEffort)
     suspend fun compactNow(chatId: Int, platform: PlatformV2): CompactionResult
-    suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2, contextWindowTokens: Int? = null): CompactionResult?
+    suspend fun validateDraftCapacity(
+        platform: PlatformV2,
+        message: MessageV2,
+        contextWindowTokens: Int? = null,
+        deepSeekEffort: DeepSeekReasoningEffort? = null
+    ): CompactionResult?
 }

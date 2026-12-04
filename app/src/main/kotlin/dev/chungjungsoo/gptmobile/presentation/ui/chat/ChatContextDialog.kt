@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -28,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.chungjungsoo.gptmobile.R
 import dev.chungjungsoo.gptmobile.data.database.entity.PlatformV2
+import java.text.NumberFormat
 
 @Composable
 internal fun ChatContextDialog(
@@ -43,6 +45,22 @@ internal fun ChatContextDialog(
     onConfirm: (contextWindowTokens: Int?, resumableReplies: Boolean, compactNow: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val locale = LocalConfiguration.current.locales[0]
+    val numberFormat = remember(locale) { NumberFormat.getIntegerInstance(locale) }
+    fun formatContextBound(tokens: Int): String {
+        val formatted = numberFormat.format(tokens)
+        return if (locale.language == "ru") formatted.replace('\u00a0', '\u202f') else formatted
+    }
+    val deepSeekContextHint = if (minContextWindowTokens != null && maxContextWindowTokens != null) {
+        stringResource(
+            R.string.deepseek_context_range,
+            formatContextBound(minContextWindowTokens),
+            formatContextBound(maxContextWindowTokens)
+        )
+    } else {
+        null
+    }
+
     var tokenInput by remember(platformName, model, contextWindowTokens) {
         mutableStateOf(contextWindowTokens?.toString().orEmpty())
     }
@@ -69,8 +87,7 @@ internal fun ChatContextDialog(
                     supportingText = {
                         Text(
                             when {
-                                minContextWindowTokens != null && maxContextWindowTokens != null ->
-                                    stringResource(R.string.deepseek_context_range, minContextWindowTokens, maxContextWindowTokens)
+                                deepSeekContextHint != null -> deepSeekContextHint
                                 exceedsEngine -> stringResource(R.string.chat_context_local_max, maxContextWindowTokens)
                                 hasInputError -> stringResource(R.string.chat_context_window_invalid)
                                 detectedContextWindowTokens == null -> stringResource(R.string.chat_context_window_unknown)

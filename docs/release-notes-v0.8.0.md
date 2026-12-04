@@ -1,5 +1,7 @@
 # GPT Mobile 0.8.0
 
+These notes describe the upstream release. See the [DSChat release checklist](release.md) for this fork.
+
 GPT Mobile profiles can now act as opt-in on-device agents while preserving the existing chat and multi-provider comparison experience.
 
 ## Added

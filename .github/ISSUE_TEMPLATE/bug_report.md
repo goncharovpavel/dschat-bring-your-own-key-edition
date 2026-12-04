@@ -1,27 +1,17 @@
 ---
 name: Bug report
-about: Create a report to help us improve
-title: ''
+about: Report a problem in DSChat
 labels: bug
-assignees: ''
-
 ---
 
-**Describe the bug**
-A clear and concise description of what the bug is.
+## What happened?
 
-**To Reproduce**
-Steps to reproduce the behavior:
-1. Go to '...'
-2. Click on '....'
-3. Scroll down to '....'
-4. See error
+Describe what you expected and what the app did.
 
-**Expected behavior**
-A clear and concise description of what you expected to happen.
+## How can we reproduce it?
 
-**Screenshots or Screen Recording**
-If applicable, add screenshots to help explain your problem.
+Include the app version, device and Android version. Mention Flash or Pro, reasoning effort, web search, and attachments if relevant. If the problem started after updating, include the previous version and where you obtained both APKs.
 
-**Additional context**
-Add any other context about the problem here.
+## Screenshots or logs
+
+Remove API keys, personal information, and private chat content before attaching evidence.

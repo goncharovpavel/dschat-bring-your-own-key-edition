@@ -2,6 +2,7 @@ package dev.chungjungsoo.gptmobile.data.network
 
 import android.content.ContextWrapper
 import dev.chungjungsoo.gptmobile.data.ModelConstants
+import dev.chungjungsoo.gptmobile.data.agent.ProviderEvent
 import dev.chungjungsoo.gptmobile.data.agent.provider.OpenAICompatibleAdapter
 import dev.chungjungsoo.gptmobile.data.agent.provider.ProviderAttachmentEncoder
 import dev.chungjungsoo.gptmobile.data.context.ConversationTurn
@@ -138,6 +139,62 @@ class DeepSeekRequestCostTest {
                 ),
                 metadata
             )
+        }
+    }
+
+    @Test
+    fun outputLimitPreservesDeltasAndFinalUsageWithoutAnotherRequest() {
+        val unusedGroq = object : GroqAPI {
+            override fun streamChatCompletion(
+                request: GroqChatCompletionRequest,
+                timeoutSeconds: Int,
+                config: ProviderRequestConfig
+            ) = error("DeepSeek should use OpenAI-compatible completions")
+        }
+        val platform = PlatformV2(
+            name = "DeepSeek",
+            compatibleType = ClientType.CUSTOM,
+            apiUrl = ModelConstants.DEEPSEEK_API_URL,
+            token = "fixture-key",
+            model = ModelConstants.DEEPSEEK_DEFAULT_MODEL,
+            reasoning = true
+        )
+        val turns = listOf(ConversationTurn(MessageV2(chatId = 13, content = "Question", platformType = null), null, isCurrentTurn = true))
+
+        for (partial in listOf(false, true)) {
+            val answerChunk = if (partial) {
+                """data: {"choices":[{"index":0,"delta":{"content":"Partial answer"}}]}""" + "\n\n"
+            } else {
+                ""
+            }
+            val body = """data: {"choices":[{"index":0,"delta":{"reasoning_content":"Checking"}}]}""" + "\n\n" +
+                answerChunk +
+                """data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}""" + "\n\n" +
+                """data: {"choices":[],"usage":{"prompt_tokens":1000,"prompt_cache_hit_tokens":700,"prompt_cache_miss_tokens":300,"completion_tokens":200,"completion_tokens_details":{"reasoning_tokens":50}}}""" +
+                "\n\ndata: [DONE]\n\n"
+
+            withResponse(body) { api, dao ->
+                val adapter = OpenAICompatibleAdapter(api, unusedGroq, ProviderAttachmentEncoder(ContextWrapper(null)))
+                val events = adapter.openSession(turns, platform, requestRunId = "run-1", deepSeekEffort = DeepSeekReasoningEffort.MAX)
+                    .streamRound(emptyList(), emptyList())
+                    .toList()
+                val expected = buildList {
+                    add(ProviderEvent.ThinkingDelta("Checking"))
+                    if (partial) add(ProviderEvent.TextDelta("Partial answer"))
+                    add(ProviderEvent.Usage(1000, 200))
+                    add(ProviderEvent.Failed(AgentRunTerminalError.DEEPSEEK_OUTPUT_LIMIT))
+                }
+
+                assertEquals(expected, events)
+                val attempt = dao.attempts.single()
+                assertEquals("run-1", attempt.runId)
+                val usage = NetworkClient.openAIJson.decodeFromString<ChatCompletionUsage>(checkNotNull(attempt.usageJson))
+                assertEquals(50, usage.completionTokensDetails?.reasoningTokens)
+                val expectedCost = 700L * checkNotNull(attempt.cachedInputRate) +
+                    300L * checkNotNull(attempt.uncachedInputRate) + 200L * checkNotNull(attempt.outputRate)
+                assertEquals(expectedCost, attempt.estimatedCostNanoUsd)
+                // withResponse also verifies the number of HTTP requests equals the number of attempts.
+            }
         }
     }
 

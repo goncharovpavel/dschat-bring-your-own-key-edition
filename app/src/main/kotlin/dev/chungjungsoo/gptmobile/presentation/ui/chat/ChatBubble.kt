@@ -58,6 +58,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -67,6 +68,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import dev.chungjungsoo.gptmobile.R
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRun
+import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunStatus
+import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunTerminalError
 import dev.chungjungsoo.gptmobile.data.database.entity.AssistantTimelineItem
 import dev.chungjungsoo.gptmobile.data.database.entity.AssistantTimelineItemType
 import dev.chungjungsoo.gptmobile.data.database.entity.ToolEvent
@@ -183,7 +186,13 @@ fun OpponentChatBubble(
     )
     var expansionOverrides by rememberSaveable { mutableStateOf(hashMapOf<String, Boolean>()) }
     val isDetailsExpanded = expansionOverrides[detailsIdentity] ?: detailsExpandedByDefault
-    val showProcessStreamingIndicator = isLoading && isDetailsExpanded && text.isBlank()
+    val outputLimitNotice = stringResource(R.string.deepseek_output_limit_partial_answer)
+    val outputLimitSuffix = "\n\n$outputLimitNotice"
+    val showOutputLimitNotice = !isLoading &&
+        agentRun?.status == AgentRunStatus.FAILED &&
+        agentRun.terminalError == AgentRunTerminalError.DEEPSEEK_OUTPUT_LIMIT &&
+        text.endsWith(outputLimitSuffix)
+    val answerText = if (showOutputLimitNotice) text.removeSuffix(outputLimitSuffix) else text
     val detailsEnter = expandVertically(animationSpec = defaultSpatialSpec()) +
         fadeIn(animationSpec = fastEffectsSpec())
     val detailsExit = shrinkVertically(animationSpec = defaultSpatialSpec()) +
@@ -192,12 +201,21 @@ fun OpponentChatBubble(
     Column(modifier = modifier) {
         QuietAssistantContent(
             cardColor = cardColor,
-            text = text,
+            text = answerText,
             attachments = attachments,
-            showStreamingIndicator = isLoading && !showProcessStreamingIndicator,
+            showStreamingIndicator = isLoading,
             contentIdentity = contentIdentity,
             isStreaming = isLoading
         )
+
+        if (showOutputLimitNotice) {
+            Text(
+                text = outputLimitNotice,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)
+            )
+        }
 
         Row(
             modifier = Modifier
@@ -234,7 +252,7 @@ fun OpponentChatBubble(
                     AssistantProcessContent(
                         timeline = contentTimeline,
                         toolEvents = toolEvents,
-                        showStreamingIndicator = showProcessStreamingIndicator,
+                        showStreamingIndicator = isLoading && text.isBlank(),
                         contentIdentity = contentIdentity,
                         onViewFull = onViewFull
                     )
@@ -244,7 +262,7 @@ fun OpponentChatBubble(
                         toolEvents = toolEvents,
                         contentIdentity = contentIdentity,
                         showOrderNotice = hasUnavailableOrder,
-                        showStreamingIndicator = showProcessStreamingIndicator,
+                        showStreamingIndicator = isLoading && text.isBlank(),
                         onViewFull = onViewFull
                     )
                 }
@@ -326,17 +344,12 @@ private fun QuietAssistantContent(
         colors = cardColor
     ) {
         Column {
-            ChatMarkdown(
-                content = text,
-                contentIdentity = contentIdentity,
-                isStreaming = isStreaming,
-                modifier = Modifier.padding(16.dp)
-            )
-            if (showStreamingIndicator) {
-                Text(
-                    text = "●",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            if (text.isNotBlank()) {
+                ChatMarkdown(
+                    content = text,
+                    contentIdentity = contentIdentity,
+                    isStreaming = isStreaming,
+                    modifier = Modifier.padding(16.dp)
                 )
             }
             MessageFileThumbnailRow(
@@ -344,6 +357,9 @@ private fun QuietAssistantContent(
                 usePrimaryColors = false,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
+            if (showStreamingIndicator) {
+                GPTMobileIcon(loading = true)
+            }
         }
     }
 }
@@ -479,17 +495,7 @@ private fun AssistantProcessContent(
             }
         }
     }
-    if (
-        showStreamingIndicator &&
-        lastProcessIndex >= 0 &&
-        timeline[lastProcessIndex].type == AssistantTimelineItemType.TOOL
-    ) {
-        Text(
-            text = "●",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
-    }
+
 }
 
 internal fun hasUnresolvedToolReferences(
@@ -535,17 +541,12 @@ private fun LegacyAssistantProcessContent(
         contentIdentity = contentIdentity,
         onViewFull = onViewFull
     )
-    if (showStreamingIndicator && thoughts.isBlank()) {
-        Text(
-            text = "●",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-        )
-    }
+
 }
 
 @Composable
 fun GPTMobileIcon(loading: Boolean) {
+    val generationLabel = stringResource(R.string.generating_response)
     Box(
         modifier = Modifier
             .padding(start = 8.dp)
@@ -556,7 +557,9 @@ fun GPTMobileIcon(loading: Boolean) {
     ) {
         if (loading) {
             CircularProgressIndicator(
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier
+                    .size(40.dp)
+                    .semantics { contentDescription = generationLabel }
             )
         }
         Image(

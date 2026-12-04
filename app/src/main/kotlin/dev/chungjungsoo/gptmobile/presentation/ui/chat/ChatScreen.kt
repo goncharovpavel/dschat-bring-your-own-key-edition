@@ -114,7 +114,6 @@ import dev.chungjungsoo.gptmobile.data.ModelConstants
 import dev.chungjungsoo.gptmobile.data.billing.DeepSeekCacheSummary
 import dev.chungjungsoo.gptmobile.data.billing.DeepSeekCostSummary
 import dev.chungjungsoo.gptmobile.data.context.DeepSeekContext
-import dev.chungjungsoo.gptmobile.data.context.outputReserveTokens
 import dev.chungjungsoo.gptmobile.data.database.entity.ACTIVE_REVISION_LATEST
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRun
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRunStatus
@@ -520,7 +519,7 @@ fun ChatScreen(
                 maxContextWindowTokens = state.settings.detectedContextWindowTokens.takeIf {
                     isDeepSeek || state.platform.compatibleType == dev.chungjungsoo.gptmobile.data.model.ClientType.LITERT_LM
                 },
-                minContextWindowTokens = if (isDeepSeek) outputReserveTokens(state.platform) + 1 else null,
+                minContextWindowTokens = if (isDeepSeek) DeepSeekContext.MIN_CONTEXT_WINDOW_TOKENS else null,
                 onConfirm = chatViewModel::saveChatContextSettings,
                 onDismiss = chatViewModel::closeChatContextSettings
             )
@@ -727,7 +726,12 @@ private fun ChatMessagePair(
                     .widthIn(max = maximumOpponentChatBubbleWidth),
                 canEdit = canEdit,
                 canRetry = canRetry,
-                isLoading = isActiveMessage && isCurrentPlatformLoading,
+                isLoading = shouldShowReplyLoadingIndicator(
+                    isActiveMessage = isActiveMessage,
+                    isCurrentPlatformLoading = isCurrentPlatformLoading,
+                    isLatestRevision = selectedAssistantMessage == null ||
+                        selectedAssistantMessage.activeRevisionIndex == ACTIVE_REVISION_LATEST
+                ),
                 isError = isError,
                 text = displayedAssistantContent,
                 thoughts = assistantThoughts,
@@ -763,15 +767,7 @@ private fun ChatMessagePair(
                 onRetryClick = { onRetry(messageIndex, platformIndexState) },
                 onEditClick = { onEditAssistant(messageIndex, platformIndexState) },
                 onShowPreviousRevision = { onShowPreviousRevision(messageIndex, platformIndexState) },
-                onShowNextRevision = { onShowNextRevision(messageIndex, platformIndexState) },
-                detailsHeader = {
-                    GPTMobileIcon(
-                        loading = shouldShowReplyLoadingIndicator(
-                            isActiveMessage = isActiveMessage,
-                            loadingStates = loadingStates
-                        )
-                    )
-                }
+                onShowNextRevision = { onShowNextRevision(messageIndex, platformIndexState) }
             ) {
                 if (selectedRunId != null && selectedRunId in searchingRunIds && isCurrentPlatformLoading) {
                     Text(stringResource(R.string.web_search_searching), style = MaterialTheme.typography.bodySmall)
@@ -819,8 +815,9 @@ private fun chatMessagePairKey(message: MessageV2, index: Int): String =
 
 internal fun shouldShowReplyLoadingIndicator(
     isActiveMessage: Boolean,
-    loadingStates: List<ChatViewModel.LoadingState>
-): Boolean = isActiveMessage && loadingStates.any { it == ChatViewModel.LoadingState.Loading }
+    isCurrentPlatformLoading: Boolean,
+    isLatestRevision: Boolean
+): Boolean = isActiveMessage && isCurrentPlatformLoading && isLatestRevision
 
 @Composable
 internal fun rememberChatListState(messageCount: Int): LazyListState = key(messageCount > 0) {

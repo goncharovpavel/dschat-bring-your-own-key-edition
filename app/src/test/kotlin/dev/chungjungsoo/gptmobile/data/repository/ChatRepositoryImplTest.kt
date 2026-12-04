@@ -181,25 +181,29 @@ class ChatRepositoryImplTest {
             "assistant" to recentReply.content,
             "user" to users.last().content
         )
-        assertEquals(4_096, api.requests[0].maxTokens)
+        assertEquals(4_100, api.requests[0].maxTokens)
         assertEquals(listOf("system" to "Use short replies.") + recentMessages, sentMessages(0))
         assertEquals(mapOf("limited-run" to users[2].id), boundaries)
+
+        repository.completeChat(users, assistants, platform.copy(maxTokens = 4_096), "legacy-profile", DeepSeekReasoningEffort.MAX).toList()
+        assertEquals(4_096, api.requests[1].maxTokens)
+        assertEquals(listOf("system" to "Use short replies.") + recentMessages, sentMessages(1))
 
         val largeDraft = users.last().copy(content = "z".repeat(13_000))
         assertEquals(CompactionStatus.INPUT_TOO_LARGE, repository.validateDraftCapacity(platform, largeDraft, 8_200)?.status)
         val rejected = repository.completeChat(users.dropLast(1) + largeDraft, assistants, platform, "oversized-run").toList()
         assertEquals(ApiErrorKind.INPUT_TOO_LARGE, rejected.filterIsInstance<ApiState.Error>().single().kind)
-        assertEquals(1, api.requests.size)
-        assertEquals(mapOf("limited-run" to users[2].id), boundaries)
+        assertEquals(2, api.requests.size)
+        assertEquals(mapOf("limited-run" to users[2].id, "legacy-profile" to users[2].id), boundaries)
 
-        repository.saveDeepSeekContextWindow(chatId, 13_000)
+        repository.saveDeepSeekContextWindow(chatId, 17_000)
         repository.completeChat(users, assistants, platform.copy(model = "deepseek-v4-pro"), "larger-run").toList()
 
         assertEquals(
             listOf("system" to "Use short replies.", "user" to users[0].content, "assistant" to oldReply.content) + recentMessages,
-            sentMessages(1)
+            sentMessages(2)
         )
-        assertEquals(mapOf("limited-run" to users[2].id, "larger-run" to users[0].id), boundaries)
+        assertEquals(mapOf("limited-run" to users[2].id, "legacy-profile" to users[2].id, "larger-run" to users[0].id), boundaries)
     }
 
     @Test
@@ -227,26 +231,103 @@ class ChatRepositoryImplTest {
         )
         val assistants = listOf(listOf(reply), emptyList())
         repository.completeChat(users, assistants, flash, "default").toList()
+        repository.completeChat(users, assistants, flash.copy(reasoning = false), "default-off").toList()
         val pro = flash.copy(model = ModelConstants.DEEPSEEK_PRO_MODEL)
-        DeepSeekReasoningEffort.entries.forEach { effort ->
-            repository.completeChat(users, assistants, pro, effort.value, effort).toList()
+        listOf(flash, pro).forEach { platform ->
+            DeepSeekReasoningEffort.entries.forEach { effort ->
+                repository.completeChat(users, assistants, platform, "${platform.model}-${effort.value}", effort).toList()
+            }
         }
+        val expected = listOf(flash.model to DeepSeekReasoningEffort.HIGH, flash.model to DeepSeekReasoningEffort.OFF) +
+            listOf(flash, pro).flatMap { platform -> DeepSeekReasoningEffort.entries.map { platform.model to it } }
 
-        api.requests.zip(listOf(DeepSeekReasoningEffort.HIGH) + DeepSeekReasoningEffort.entries).forEachIndexed { index, (request, effort) ->
+        api.requests.zip(expected).forEach { (request, modelAndEffort) ->
+            val (model, effort) = modelAndEffort
             val sent = NetworkClient.openAIJson.encodeToJsonElement(ChatCompletionRequest.serializer(), request).jsonObject
-            assertEquals(if (index == 0) flash.model else pro.model, sent.getValue("model").jsonPrimitive.content)
+            assertEquals(model, sent.getValue("model").jsonPrimitive.content)
             assertEquals(
                 if (effort == DeepSeekReasoningEffort.OFF) "disabled" else "enabled",
                 sent.getValue("thinking").jsonObject.getValue("type").jsonPrimitive.content
             )
             assertEquals(effort.wireEffort, sent["reasoning_effort"]?.jsonPrimitive?.content)
+            assertEquals(
+                when (effort) {
+                    DeepSeekReasoningEffort.OFF -> 8_192
+                    DeepSeekReasoningEffort.LOW, DeepSeekReasoningEffort.HIGH -> 65_536
+                    DeepSeekReasoningEffort.MAX -> 131_072
+                },
+                sent.getValue("max_tokens").jsonPrimitive.content.toInt()
+            )
             assertTrue("Unexpected tool definitions in $sent", "tools" !in sent)
             assertEquals(listOf("user", "assistant", "user"), sent.getValue("messages").jsonArray.map {
                 it.jsonObject.getValue("role").jsonPrimitive.content
             })
             assertTrue("Earlier reasoning was replayed", reply.thoughts !in sent.toString())
         }
-        assertEquals(5, api.requests.size)
+        assertEquals(expected.size, api.requests.size)
+    }
+
+    @Test
+    fun `DeepSeek draft and retry requests use the effective effort and reduced output budget`() = runBlocking {
+        val api = RecordingOpenAIAPI()
+        val repository = createRepository(
+            openAIAPI = api,
+            chatRoomV2Dao = proxy { method, _ -> if (method == "getDeepSeekContextWindow") 20_000 else null }
+        )
+        val platform = PlatformV2(
+            uid = "deepseek",
+            name = "DeepSeek",
+            compatibleType = ClientType.CUSTOM,
+            apiUrl = ModelConstants.DEEPSEEK_API_URL,
+            model = ModelConstants.DEEPSEEK_DEFAULT_MODEL,
+            reasoning = true
+        )
+        val draft = MessageV2(id = 1, chatId = 19, content = "x".repeat(30_000), platformType = null)
+        val previousReply = MessageV2(content = "previous attempt", platformType = platform.uid)
+
+        listOf(DeepSeekReasoningEffort.OFF, DeepSeekReasoningEffort.MAX).forEach { effort ->
+            assertNull(repository.validateDraftCapacity(platform, draft, 20_000, effort))
+            repository.completeChat(listOf(draft), listOf(listOf(previousReply)), platform, effort.value, effort, webSearchEnabled = true).toList()
+        }
+
+        assertEquals(listOf(8_192, 9_992), api.requests.map { it.maxTokens })
+        assertEquals(listOf("disabled", "enabled"), api.requests.map { it.thinking?.type })
+        assertEquals(listOf(null, "max"), api.requests.map { it.reasoningEffort })
+        api.requests.forEach { request ->
+            val sent = NetworkClient.openAIJson.encodeToJsonElement(ChatCompletionRequest.serializer(), request).jsonObject
+            assertEquals(listOf("user"), sent.getValue("messages").jsonArray.map { it.jsonObject.getValue("role").jsonPrimitive.content })
+            assertEquals("deepseek_web_search", sent.getValue("tools").jsonArray.single().jsonObject.getValue("type").jsonPrimitive.content)
+        }
+
+        val tooLarge = draft.copy(content = "x".repeat(47_700))
+        assertEquals(CompactionStatus.INPUT_TOO_LARGE, repository.validateDraftCapacity(platform, tooLarge, 20_000, DeepSeekReasoningEffort.MAX)?.status)
+        val rejected = repository.completeChat(listOf(tooLarge), emptyList(), platform, "too-large", DeepSeekReasoningEffort.MAX).toList()
+        assertEquals(ApiErrorKind.INPUT_TOO_LARGE, rejected.filterIsInstance<ApiState.Error>().single().kind)
+        assertEquals(2, api.requests.size)
+    }
+
+    @Test
+    fun `DeepSeek explicit output setting remains a ceiling within each effort limit`() = runBlocking {
+        val api = RecordingOpenAIAPI()
+        val repository = createRepository(openAIAPI = api)
+        val platform = PlatformV2(
+            uid = "deepseek",
+            name = "DeepSeek",
+            compatibleType = ClientType.CUSTOM,
+            apiUrl = ModelConstants.DEEPSEEK_API_URL,
+            model = ModelConstants.DEEPSEEK_DEFAULT_MODEL
+        )
+        val message = MessageV2(id = 1, chatId = 19, content = "Question", platformType = null)
+        val cases = listOf(
+            Triple(4_096, DeepSeekReasoningEffort.MAX, 4_096),
+            Triple(200_000, DeepSeekReasoningEffort.OFF, 8_192),
+            Triple(200_000, DeepSeekReasoningEffort.HIGH, 65_536),
+            Triple(0, DeepSeekReasoningEffort.MAX, 131_072)
+        )
+        cases.forEachIndexed { index, (override, effort, _) ->
+            repository.completeChat(listOf(message), emptyList(), platform.copy(maxTokens = override), "override-$index", effort).toList()
+        }
+        assertEquals(cases.map { it.third }, api.requests.map { it.maxTokens })
     }
 
     @Test

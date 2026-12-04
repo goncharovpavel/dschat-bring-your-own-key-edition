@@ -35,13 +35,14 @@ class DeepSeekModelEnableInstrumentedTest {
         preferences.edit().clear().commit()
         val store = DeepSeekModelSettingsStore(preferences)
         store.setEnabled(ModelConstants.DEEPSEEK_PRO_MODEL, false)
+        val viewModel = DeepSeekModelSettingsViewModel(store)
         composeRule.setContent {
             GPTMobileTheme {
                 DeepSeekModelSettingsScreen(
                     model = ModelConstants.DEEPSEEK_DEFAULT_MODEL,
                     platform = null,
                     onNavigationClick = {},
-                    viewModel = DeepSeekModelSettingsViewModel(store)
+                    viewModel = viewModel
                 )
             }
         }

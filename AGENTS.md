@@ -8,7 +8,7 @@ English is the primary language of this repository. Write all GitHub release des
 
 ## Project Overview
 
-GPT Mobile is an Android chat app supporting multiple AI providers (OpenAI, Anthropic, Google, Groq, Ollama, OpenRouter). Built with Kotlin, Jetpack Compose, MVVM architecture, and Hilt DI.
+DSChat is the DeepSeek edition of GPT Mobile. User-facing setup is centered on DeepSeek Flash and Pro with a user-supplied API key. The codebase retains upstream provider adapters and on-device inference for compatibility and future work. See [the README](README.md) for app behavior and [the domain glossary](CONTEXT.md) for implementation terminology.
 
 ## Build Commands
 
@@ -16,15 +16,14 @@ GPT Mobile is an Android chat app supporting multiple AI providers (OpenAI, Anth
 # Development build
 ./gradlew assembleDebug
 
-# Release build
-./gradlew assembleRelease
-./gradlew bundleRelease  # AAB format for Play Store
+# Unsigned release APK (see docs/release.md for signing and verification)
+./gradlew :app:assembleRelease
 
 # Run all unit tests
-./gradlew test
+./gradlew :app:testDebugUnitTest
 
 # Run a single test class
-./gradlew test --tests "dev.chungjungsoo.gptmobile.ExampleUnitTest"
+./gradlew :app:testDebugUnitTest --tests "dev.chungjungsoo.gptmobile.ExampleUnitTest"
 
 # Run a single test method
 ./gradlew test --tests "dev.chungjungsoo.gptmobile.ExampleUnitTest.addition_isCorrect"
@@ -258,12 +257,12 @@ fun provideChatRepository(...): ChatRepository = ChatRepositoryImpl(...)
 ## Architecture Notes
 
 - **Min SDK**: 31 (Android 12)
-- **Target SDK**: 36
+- **Compile and target SDK**: 37
 - **Java**: 17
 - **Pattern**: MVVM with Repository layer
 - **DI**: Hilt
 - **Database**: Room with schema versioning
-- **Network**: Ktor with CIO engine
+- **Network**: Ktor with CIO and OkHttp engines
 - **Serialization**: kotlinx.serialization
 - **UI**: Material 3 with dynamic theming
 

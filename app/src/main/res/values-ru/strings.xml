@@ -49,6 +49,8 @@
     <string name="deepseek_connection_no_response">Модель не ответила. Проверьте API-ключ.</string>
     <string name="deepseek_error_api_key_rejected">DeepSeek отклонил API-ключ.</string>
     <string name="deepseek_error_output_limit">Достигнут лимит длины ответа.</string>
+    <string name="deepseek_output_limit_before_answer">Модель достигла лимита до начала ответа</string>
+    <string name="deepseek_output_limit_partial_answer">[Ответ неполный: достигнут лимит генерации.]</string>
     <string name="deepseek_error_content_filter">Поставщик заблокировал ответ.</string>
     <string name="deepseek_error_stream_interrupted">Соединение с DeepSeek прервалось до завершения ответа.</string>
     <string name="assistant_error_message">Ошибка: %1$s</string>
@@ -580,7 +582,7 @@
     <string name="capability_thinking">Размышление</string>
     <string name="chat_context_title">Контекст диалога</string>
     <string name="chat_context_window">Контекстное окно (токены)</string>
-    <string name="deepseek_context_range">Оставьте поле пустым для автоматического выбора или введите от %1$d до %2$d токенов.</string>
+    <string name="deepseek_context_range">В каждый запрос входят последние сообщения, которые помещаются в окно. Остальные остаются в чате.\n\nВведите от %1$s до %2$s токенов. Пустое поле — максимальное окно.</string>
     <string name="deepseek_context_input_too_large">Сообщение превышает бюджет контекста. Увеличьте бюджет или сократите сообщение.</string>
     <string name="deepseek_tool_context_overflow">Результаты инструментов превышают бюджет контекста. Увеличьте бюджет и повторите запрос.</string>
     <string name="deepseek_context_boundary">Начало отправленной истории</string>
@@ -626,4 +628,5 @@
     <string name="deepseek_reply_requested_model">Запрошенная модель: %1$s</string>
     <string name="deepseek_reply_response_model">Модель из ответа API: %1$s</string>
     <string name="deepseek_reply_requested_effort">Отправленный режим рассуждения: %1$s</string>
+    <string name="generating_response">Генерация ответа</string>
 </resources>

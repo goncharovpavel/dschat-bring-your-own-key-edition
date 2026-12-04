@@ -188,14 +188,14 @@ class ChatRepositoryImpl @Inject constructor(
             val deepSeekModelLimit = DeepSeekContext.modelLimit(platform)
             val toolEvidence = if (isDeepSeek) emptyList() else loadToolEvidence(assistantMessages, platform)
             val toolDefinitionTokens = estimateAssignedToolDefinitionTokens(resolvedTools)
-            val outputReserve = outputReserveTokens(platform, resolvedTools.isNotEmpty())
+            val outputReserve = outputReserveTokens(platform, resolvedTools.isNotEmpty(), deepSeekEffort)
             val outcome = if (deepSeekModelLimit != null) {
                 val override = chatRoomV2Dao.getDeepSeekContextWindow(chatId)
                 val prepared = DeepSeekContext.prepare(
                     turns = contextBuilder.build(userMessages, assistantMessages, platform),
                     instructions = platform.systemPrompt,
                     limit = override?.coerceIn(1, deepSeekModelLimit) ?: deepSeekModelLimit,
-                    outputReserve = outputReserve,
+                    desiredOutput = outputReserve,
                     toolDefinitionTokens = toolDefinitionTokens
                 )
                 prepared?.let { CompactionOutcome.Ready(it) } ?: deepSeekInputTooLarge()
@@ -296,7 +296,7 @@ class ChatRepositoryImpl @Inject constructor(
                         exchanges.sumOf { exchange -> exchange.calls.sumOf { TokenEstimator.estimateText(it.arguments.toString()) + 16 } }
                     val nextEstimate = activePrepared.tokenBudget.estimatedInputTokens + exchangeTokens +
                         TokenEstimator.estimateText(assistantProgress.substring(compactedProgressLength))
-                    val needsCompaction = nextEstimate + usageAdjustment.coerceAtLeast(0) + outputReserve >= activePrepared.tokenBudget.contextLimit
+                    val needsCompaction = nextEstimate + usageAdjustment.coerceAtLeast(0) + activePrepared.tokenBudget.outputReserve >= activePrepared.tokenBudget.contextLimit
                     if (!needsCompaction) {
                         lastRequestEstimate = nextEstimate
                         exchanges
@@ -746,16 +746,21 @@ class ChatRepositoryImpl @Inject constructor(
         return outcome.toResult()
     }
 
-    override suspend fun validateDraftCapacity(platform: PlatformV2, message: MessageV2, contextWindowTokens: Int?): CompactionResult? {
+    override suspend fun validateDraftCapacity(
+        platform: PlatformV2,
+        message: MessageV2,
+        contextWindowTokens: Int?,
+        deepSeekEffort: DeepSeekReasoningEffort?
+    ): CompactionResult? {
         val resolvedTools = if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) emptyList() else agentToolResolver.resolve(platform.uid)
         val toolDefinitionTokens = estimateAssignedToolDefinitionTokens(resolvedTools)
-        val outputReserve = outputReserveTokens(platform, resolvedTools.isNotEmpty())
+        val outputReserve = outputReserveTokens(platform, resolvedTools.isNotEmpty(), deepSeekEffort)
         DeepSeekContext.modelLimit(platform)?.let { modelLimit ->
             val prepared = DeepSeekContext.prepare(
                 turns = listOf(ConversationTurn(userMessage = message, assistantMessage = null, isCurrentTurn = true)),
                 instructions = platform.systemPrompt,
                 limit = contextWindowTokens?.coerceIn(1, modelLimit) ?: modelLimit,
-                outputReserve = outputReserve,
+                desiredOutput = outputReserve,
                 toolDefinitionTokens = toolDefinitionTokens
             )
             return if (prepared == null) deepSeekInputTooLarge().toResult() else null
@@ -820,7 +825,14 @@ class ChatRepositoryImpl @Inject constructor(
         val preparedTurns = ensureProviderReferencesForTurns(turns, platform)
         validateInlineBudgetIfNeeded(preparedTurns, platform)
         if (ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) {
-            return openAICompatibleAdapter.openSession(preparedTurns, platform, requestRunId, deepSeekEffort, webSearchEnabled)
+            return openAICompatibleAdapter.openSession(
+                preparedTurns,
+                platform,
+                requestRunId,
+                deepSeekEffort,
+                webSearchEnabled,
+                deepSeekOutputTokens = prepared?.tokenBudget?.outputReserve
+            )
         }
         return when (platform.compatibleType) {
             ClientType.OPENAI -> if (preparedTurns.useCompatibleVision(platform)) {

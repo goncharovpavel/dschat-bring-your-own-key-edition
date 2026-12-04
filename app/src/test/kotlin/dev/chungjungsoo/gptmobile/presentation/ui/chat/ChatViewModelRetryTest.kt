@@ -85,19 +85,11 @@ class ChatViewModelRetryTest {
     }
 
     @Test
-    fun `reply loading indicator follows platform loading state`() {
-        assertFalse(
-            shouldShowReplyLoadingIndicator(
-                isActiveMessage = true,
-                loadingStates = listOf(ChatViewModel.LoadingState.Idle)
-            )
-        )
-        assertTrue(
-            shouldShowReplyLoadingIndicator(
-                isActiveMessage = true,
-                loadingStates = listOf(ChatViewModel.LoadingState.Loading)
-            )
-        )
+    fun `reply loading indicator follows selected platform and revision`() {
+        assertFalse(shouldShowReplyLoadingIndicator(true, false, true))
+        assertFalse(shouldShowReplyLoadingIndicator(false, true, true))
+        assertFalse(shouldShowReplyLoadingIndicator(true, true, false))
+        assertTrue(shouldShowReplyLoadingIndicator(true, true, true))
     }
 
     @Test

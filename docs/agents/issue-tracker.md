@@ -1,6 +1,6 @@
 # Issue tracker: GitHub
 
-Issues and PRDs for this repo live as GitHub issues. Use the `gh` CLI for all operations.
+Public bug reports and published engineering tickets live in [DSChat Issues](https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/issues). Use the `gh` CLI for tracker operations. Local planning lives in the ignored `PLAN.md` and `PLAN_*.md` files.
 
 ## Conventions
 
@@ -11,7 +11,7 @@ Issues and PRDs for this repo live as GitHub issues. Use the `gh` CLI for all op
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Close**: `gh issue close <number> --comment "..."`
 
-Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone.
+Use `--repo goncharovpavel/dschat-bring-your-own-key-edition` in this fork when the upstream remote is also configured.
 
 ## Pull requests as a triage surface
 

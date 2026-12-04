@@ -24,7 +24,6 @@ import dev.chungjungsoo.gptmobile.data.context.CompactionStatus
 import dev.chungjungsoo.gptmobile.data.context.DeepSeekContext
 import dev.chungjungsoo.gptmobile.data.context.ModelContextSettings
 import dev.chungjungsoo.gptmobile.data.context.groupPersistedConversation
-import dev.chungjungsoo.gptmobile.data.context.outputReserveTokens
 import dev.chungjungsoo.gptmobile.data.database.dao.DeepSeekRequestCostDao
 import dev.chungjungsoo.gptmobile.data.database.entity.ACTIVE_REVISION_LATEST
 import dev.chungjungsoo.gptmobile.data.database.entity.AgentRun
@@ -450,7 +449,7 @@ class ChatViewModel @Inject constructor(
         if (_isContextBusy.value || (contextWindowTokens != null && contextWindowTokens <= 0)) return
         val deepSeekModelLimit = DeepSeekContext.modelLimit(current.platform)
         if (deepSeekModelLimit != null && contextWindowTokens != null &&
-            contextWindowTokens !in (outputReserveTokens(current.platform) + 1)..deepSeekModelLimit
+            contextWindowTokens !in DeepSeekContext.MIN_CONTEXT_WINDOW_TOKENS..deepSeekModelLimit
         ) {
             return
         }
@@ -1340,7 +1339,8 @@ class ChatViewModel @Inject constructor(
                         val issue = chatRepository.validateDraftCapacity(
                             platform,
                             message,
-                            _chatRoom.value.deepSeekContextWindowTokens
+                            _chatRoom.value.deepSeekContextWindowTokens,
+                            effectiveDeepSeekEffort(platform, currentSettings.deepSeekEffort, currentSettings.deepSeekModelSettings)
                         ) ?: continue
                         if (issue.status == CompactionStatus.NEEDS_CAPACITY) {
                             sendAfterContextSetup = true
@@ -1763,7 +1763,7 @@ internal fun effectiveDeepSeekEffort(
 ): DeepSeekReasoningEffort? {
     if (!ModelConstants.isDeepSeekEndpoint(platform.apiUrl)) return chatEffort
     if (settings.reasoningOverride(platform.model) == false) return DeepSeekReasoningEffort.OFF
-    return chatEffort ?: if (platform.reasoning) DeepSeekReasoningEffort.HIGH else DeepSeekReasoningEffort.OFF
+    return DeepSeekContext.resolveEffort(platform, chatEffort)
 }
 
 internal fun DeepSeekModelSettings.webSearchForRequest(platform: PlatformV2, selectedInChat: Boolean): Boolean =

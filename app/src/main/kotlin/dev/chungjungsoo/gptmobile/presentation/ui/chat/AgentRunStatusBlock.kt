@@ -101,11 +101,21 @@ private fun agentRunTerminalErrorText(error: String): String =
 internal fun localizedAssistantFailureContent(content: String): String {
     val resources = LocalResources.current
     return formatAssistantErrorContent(content) { error, hasPartialResponse ->
-        val description = agentRunErrorResource(error)?.let(resources::getString) ?: error
-        resources.getString(
-            if (hasPartialResponse) R.string.assistant_response_stopped else R.string.assistant_error_message,
-            description
-        )
+        if (error == AgentRunTerminalError.DEEPSEEK_OUTPUT_LIMIT) {
+            resources.getString(
+                if (hasPartialResponse) {
+                    R.string.deepseek_output_limit_partial_answer
+                } else {
+                    R.string.deepseek_output_limit_before_answer
+                }
+            )
+        } else {
+            val description = agentRunErrorResource(error)?.let(resources::getString) ?: error
+            resources.getString(
+                if (hasPartialResponse) R.string.assistant_response_stopped else R.string.assistant_error_message,
+                description
+            )
+        }
     }
 }
 

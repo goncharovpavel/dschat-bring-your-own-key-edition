@@ -1,4 +1,6 @@
-# Agent tools
+# GPT Mobile 0.8.0 agent tools
+
+This upstream guide documents the generic agent tools retained in the codebase. For DSChat setup and Flash web search, see the [DSChat README](../README.md).
 
 GPT Mobile 0.8.0 upgrades each existing provider profile into an optional on-device agent profile. Existing profiles, models, system prompts, chats, attachments, revisions, and multi-provider selection continue to work. A migrated profile has no assigned tools, so it remains chat-only until you opt in.
 
