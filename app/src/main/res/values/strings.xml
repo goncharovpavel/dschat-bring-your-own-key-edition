@@ -18,7 +18,7 @@
     <string name="web_search_searching">Searching the web…</string>
     <string name="web_search_retry_requires_flash">Switch to Flash to retry this web search.</string>
     <string name="web_search_retry_loading">The previous attempt is still loading. Try again shortly.</string>
-    <string name="fork_app_name" translatable="false">Simple BYOK Chat</string>
+    <string name="fork_app_name" translatable="false">DSChat: Bring Your Own Key Edition</string>
     <string name="app_name">GPTMobile</string>
     <string name="gpt_mobile_introduction_logo">GPT Mobile Introduction Logo</string>
     <string name="welcome_title">The best AI assistant\nyou can get in your\nsmartphone.</string>

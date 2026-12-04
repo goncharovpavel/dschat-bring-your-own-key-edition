@@ -2,15 +2,14 @@
   <a href="README.md">English</a> · <a href="README.ru.md">Русский</a> · <strong>简体中文</strong>
 </p>
 
-<h1 align="center">Simple BYOK Chat</h1>
+<h1 align="center">DSChat: Bring Your Own Key Edition</h1>
 
 <p align="center">
-  <strong>DeepSeek Edition</strong><br>
   使用你自己的 API 密钥，在 Android 上与 DeepSeek 对话。
 </p>
 
 <p align="center">
-  <a href="https://github.com/goncharovpavel/simple-byok-chat/releases/latest"><strong>下载最新版本的 APK</strong></a>
+  <a href="https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/releases/latest"><strong>下载最新版本的 APK</strong></a>
 </p>
 
 ## 功能
@@ -48,6 +47,6 @@ DeepSeek 会按 API 用量向你的账户计费。应用根据 API 返回的 tok
 
 ## 项目与许可证
 
-如遇问题，请在 [Simple BYOK Chat 的 GitHub Issues](https://github.com/goncharovpavel/simple-byok-chat/issues) 中反馈。
+如遇问题，请在 [DSChat 的 GitHub Issues](https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/issues) 中反馈。
 
 本应用基于 [GPT Mobile](https://github.com/Taewan-P/gpt_mobile)，使用 [GNU GPL v3](LICENSE) 许可证发布。[F-Droid 图标许可证](https://gitlab.com/fdroid/artwork/-/blob/master/fdroid-logo-2015/README.md)。

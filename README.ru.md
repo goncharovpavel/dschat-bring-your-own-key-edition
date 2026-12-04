@@ -2,15 +2,14 @@
   <a href="README.md">English</a> · <strong>Русский</strong> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-<h1 align="center">Simple BYOK Chat</h1>
+<h1 align="center">DSChat: Bring Your Own Key Edition</h1>
 
 <p align="center">
-  <strong>DeepSeek Edition</strong><br>
   Чат с DeepSeek для Android, который работает с вашим API-ключом.
 </p>
 
 <p align="center">
-  <a href="https://github.com/goncharovpavel/simple-byok-chat/releases/latest"><strong>Скачать APK из последнего релиза</strong></a>
+  <a href="https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/releases/latest"><strong>Скачать APK из последнего релиза</strong></a>
 </p>
 
 ## Возможности
@@ -48,6 +47,6 @@ DeepSeek списывает оплату за запросы с вашего а�
 
 ## Проект и лицензия
 
-Сообщить об ошибке можно в [GitHub Issues проекта](https://github.com/goncharovpavel/simple-byok-chat/issues).
+Сообщить об ошибке можно в [GitHub Issues проекта](https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/issues).
 
 Приложение основано на [GPT Mobile](https://github.com/Taewan-P/gpt_mobile) и распространяется по лицензии [GNU GPL v3](LICENSE). [Лицензия иконки F-Droid](https://gitlab.com/fdroid/artwork/-/blob/master/fdroid-logo-2015/README.md).

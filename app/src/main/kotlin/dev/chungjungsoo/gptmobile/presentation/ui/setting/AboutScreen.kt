@@ -38,8 +38,8 @@ import dev.chungjungsoo.gptmobile.presentation.common.SettingItem
 import dev.chungjungsoo.gptmobile.presentation.common.SettingsSection
 import kotlinx.coroutines.launch
 
-private const val SOURCE_URL = "https://github.com/goncharovpavel/simple-byok-chat"
-private const val ISSUES_URL = "https://github.com/goncharovpavel/simple-byok-chat/issues"
+private const val SOURCE_URL = "https://github.com/goncharovpavel/dschat-bring-your-own-key-edition"
+private const val ISSUES_URL = "https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/issues"
 private const val FEEDBACK_URL = "https://t.me/pavel_goncharov"
 private const val ORIGINAL_PROJECT_URL = "https://github.com/Taewan-P/gpt_mobile"
 
@@ -83,7 +83,6 @@ fun AboutScreen(
                 ListItem(
                     modifier = Modifier.padding(horizontal = 8.dp),
                     headlineContent = { Text(stringResource(R.string.fork_app_name)) },
-                    supportingContent = { Text(stringResource(R.string.about_edition)) },
                     leadingContent = {
                         Icon(
                             ImageVector.vectorResource(id = R.drawable.ic_info),

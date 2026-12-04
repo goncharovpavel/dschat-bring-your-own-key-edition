@@ -2,15 +2,14 @@
   <strong>English</strong> · <a href="README.ru.md">Русский</a> · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-<h1 align="center">Simple BYOK Chat</h1>
+<h1 align="center">DSChat: Bring Your Own Key Edition</h1>
 
 <p align="center">
-  <strong>DeepSeek Edition</strong><br>
   An Android chat app for DeepSeek using your own API key.
 </p>
 
 <p align="center">
-  <a href="https://github.com/goncharovpavel/simple-byok-chat/releases/latest"><strong>Download APK from the latest release</strong></a>
+  <a href="https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/releases/latest"><strong>Download APK from the latest release</strong></a>
 </p>
 
 ## What you can do
@@ -48,6 +47,6 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Project and license
 
-Report bugs in [Simple BYOK Chat Issues](https://github.com/goncharovpavel/simple-byok-chat/issues).
+Report bugs in [DSChat Issues](https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/issues).
 
 Based on [GPT Mobile](https://github.com/Taewan-P/gpt_mobile) and distributed under the [GNU GPL v3](LICENSE). [F-Droid icon license](https://gitlab.com/fdroid/artwork/-/blob/master/fdroid-logo-2015/README.md).

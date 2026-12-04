@@ -97,8 +97,7 @@ class AboutScreenInstrumentedTest {
                 }
             }
 
-            composeRule.onNodeWithText("Simple BYOK Chat").assertExists()
-            composeRule.onNodeWithText("DeepSeek Edition").assertExists()
+            composeRule.onNodeWithText("DSChat: Bring Your Own Key Edition").assertExists()
             composeRule.onNodeWithText("$installedVersion · $copyPrompt").assertExists()
             composeRule.onNodeWithText(versionLabel).performClick()
             composeRule.runOnIdle {
@@ -117,9 +116,9 @@ class AboutScreenInstrumentedTest {
             composeRule.runOnIdle {
                 assertEquals(
                     listOf(
-                        "https://github.com/goncharovpavel/simple-byok-chat",
+                        "https://github.com/goncharovpavel/dschat-bring-your-own-key-edition",
                         "https://github.com/Taewan-P/gpt_mobile",
-                        "https://github.com/goncharovpavel/simple-byok-chat/issues",
+                        "https://github.com/goncharovpavel/dschat-bring-your-own-key-edition/issues",
                         "https://t.me/pavel_goncharov"
                     ),
                     openedUris
